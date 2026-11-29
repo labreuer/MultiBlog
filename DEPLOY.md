@@ -880,7 +880,10 @@ The script never empties anything the running site reads from. In order:
 5. The new build is swapped in for `.next` by rename, the old one goes to `.deploy/prev/`, and
    both units restart.
 6. It waits for the app to answer, then deletes `.deploy/`.
-7. It fetches Claude's and Claude Code's published OAuth client documents and compares each
+7. It checks that the web unit listens on `127.0.0.1` alone (§7, "nginx is the only way in"),
+   and prints a `WARNING` when it doesn't. It never fails the deploy, since the fix needs
+   root ("What a deploy leaves alone", below).
+8. It fetches Claude's and Claude Code's published OAuth client documents and compares each
    with its pin (`scripts/check-oauth-clients.ts`, docs/MCP.md §21, "Which clients"). It
    prints what it finds and never fails the deploy. A `WARNING` line means claude.ai or
    Claude Code may stop connecting until the pin in `src/lib/oauth/pinned-clients.ts` is
@@ -908,6 +911,23 @@ sudo systemctl restart multiblog-web multiblog-collab
 A migration the deploy applied stays applied, so roll back only to code that works against the
 new schema; an additive migration usually leaves the old code working. The next deploy starts
 by deleting `.deploy/`.
+
+**What a deploy leaves alone.** `deploy.sh` writes nothing under `/etc`: its sudo is the one
+`systemctl restart` (§6), so not the units in `/etc/systemd/system/`, the nginx site or a cron
+entry. A commit that changes `deploy/*.service`, §6 or §7 reaches an instance only when someone
+with root applies it there, on every instance; and an instance copied from another box brings
+its units as they were. The web unit's `-H 127.0.0.1` is such a change, and the one step 7
+checks. With the instance's `proxy_pass` naming `127.0.0.1` (§7):
+
+```bash
+sudo sed -i 's|^ExecStart=/usr/bin/npm run start$|ExecStart=/usr/bin/npm run start -- -H 127.0.0.1|' \
+    /etc/systemd/system/multiblog-web.service
+sudo systemctl daemon-reload && sudo systemctl restart multiblog-web
+ss -ltn | grep ':3000 '   # 127.0.0.1:3000, not *:3000
+```
+
+Until it is done, ufw's 22/80/443 (§2c) still keeps the port off the internet. The bind is what
+keeps it from anything else on the box, and from a rule opened later.
 
 **A deploy that renames an MCP tool or rewords its description** reaches claude.ai only when
 each person with a connector to the instance presses "Refresh tool list" in its settings.

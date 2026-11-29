@@ -186,6 +186,22 @@ done
 # Answering, so the previous build is no longer worth its ~1.2 GB.
 rm -rf .deploy
 
+# The web unit binds to 127.0.0.1, so nginx is the only way in and the
+# X-Real-IP it sets can be trusted (DEPLOY.md §6, §7). This script never edits
+# a unit under /etc/systemd/system, so a unit written before it took `-H`, or
+# copied from one that was, listens on every address with nothing else to say
+# so. It warns and never fails the deploy: the fix needs root.
+echo "==> Checking what $WEB_UNIT listens on"
+listen="$(ss -Hltn "sport = :$WEB_PORT" | awk '{print $4}' | sort -u)"
+exposed="$(printf '%s\n' "$listen" | grep -v '^127\.0\.0\.1:' || true)"
+if [ -n "$exposed" ]; then
+    echo "    WARNING: $WEB_UNIT listens on $(echo $exposed), not only 127.0.0.1." >&2
+    echo "    Give its ExecStart \`-- -H 127.0.0.1\`, then daemon-reload and restart it" >&2
+    echo "    (DEPLOY.md §10, \"What a deploy leaves alone\")." >&2
+else
+    echo "    127.0.0.1:$WEB_PORT only"
+fi
+
 # Claude's and Claude Code's published OAuth client documents, against the
 # pins in src/lib/oauth/pinned-clients.ts (docs/MCP.md §21, "Which clients").
 # It prints what it finds and never fails the deploy: nothing else would run
