@@ -434,6 +434,8 @@ name the same sheets.
      misses, so a passage found elsewhere doesn't move the view a second time.
    - **On arrival a followed `?sel=` link keeps its own jump.** The two can arrive together,
      and both are drawn.
+   - **A Back or a reload onto the page makes no jump.** The viewer opens where the reader
+     left it (docs/PDF.md §10d), and the passages are drawn.
 6. **A banner** lists the passages as jump handles. It is `PdfFragmentBanner`, a sibling of
    `AnchoredLinkBanner` on the same stylesheet, because nearly all of that one is about a row a
    fragment link doesn't have: a name, Edit, the excerpt page, other targets. The two banners

@@ -342,7 +342,8 @@ cycle-through-parts), every *other* readable group as a link carrying `?sel=` on
 nowhere on this surface still reads); dismissible. On-load scroll-to-first retries ~10×300ms until the read-only editor mounts —
 doc mode only, and it scrolls without the pulse (the flash marks a deliberate click, not
 arrival); supplying `onJumpToPart` (the PDF surface does) hands over both the click
-jump and the on-load jump. Parts that fail to resolve are listed, painted nowhere,
+jump and the on-load jump, which the PDF surface leaves out on a Back or a reload onto the
+page (docs/PDF.md §10d). Parts that fail to resolve are listed, painted nowhere,
 silently (doc-link behavior). It renders what it is handed and adds no second permission
 check — `TagChips`' stance; the type import from `anchored-link-data` is type-only, so the
 server module never reaches the client bundle.

@@ -21,14 +21,24 @@ import type { pdfjsViewer } from "@/lib/pdfjs-client";
 // should name. Next's patched `pushState` copies its own fields onto the
 // state we hand it, so its router still owns the entry.
 //
-// **Never on an entry whose state is null.** That is an entry Next didn't
-// write: a fragment link followed in the page, or a fragment typed into the
-// address bar. Next reloads the whole page on a `popstate` to an entry whose
-// state is an object without its own fields (16.2.11, app-router.js's
-// `onPopState`), so state given to one, or an entry pushed from one (the patch
-// has nothing to copy), costs the reader the page when they come back to it.
-// From such an entry the viewer moves as it did before there was a history,
-// and Back from it is the browser's fragment navigation.
+// **An entry the browser made is given Next's fields before anything else.**
+// A fragment followed in the page (a note's permalink, a passage link in the
+// banner or in a note's body) and a fragment typed into the address bar each
+// make an entry whose state is null, which Next never hears of. Next reloads
+// the whole page on a `popstate` to an entry whose state is an object without
+// its `__NA` (16.2.11, app-router.js's `onPopState`), and its patched
+// `pushState` copies its fields from the current entry, where a null one has
+// none. So a view written to such an entry as it stands, or an entry pushed
+// from it, would cost the reader the page when they come back to it. On
+// arriving at one, this history writes it the fields the entry before it
+// held (`adopt`): a fragment navigation stays on the route, which is what
+// Next's own restore assumes of an entry without them (restore-reducer.js).
+// Where it has seen no such fields it writes nothing, and from that entry
+// the viewer moves as it would with no history.
+//
+// **No view is written before `open()`.** The view pdfjs reports while a
+// document loads is the top of its first sheet. Written, it would replace the
+// position a Back onto this page, or a reload of it, is about to be opened at.
 
 /** The field of `history.state` an entry's view is kept under. */
 const FIELD = "pdfView";
@@ -36,8 +46,8 @@ const FIELD = "pdfView";
 /**
  * How long the view stays still before the entry it is on is told where it
  * now is. A debounce, not a throttle: Safari refuses a page more than about a
- * hundred history calls in ten seconds, and a throttle while following
- * another reader would spend them.
+ * hundred history calls in thirty seconds (`src/lib/scrub-url.ts`), and a
+ * throttle while following another reader would spend them.
  */
 const SETTLE_MS = 1000;
 
@@ -47,14 +57,14 @@ type PdfView = {
   key: string;
   /** The entry's place among this viewer's entries, from 0 on the one it opened on. */
   index: number;
-  /** The 1-based sheet. */
-  page: number;
+  /** The 1-based sheet. Absent on an entry the browser made, until the entry is first told where the view is. */
+  page?: number;
   /** The view's top-left in PDF user space, as pdfjs measures it for `updateviewarea`, once measured. */
   left?: number;
   top?: number;
   /** The destination a jump to this entry went to, for an entry Back reaches before its view is measured. */
   dest?: unknown[] | null;
-  /** Where that jump left the view, as first measured: the same jump again from there adds no entry. */
+  /** Where that jump left the view, measured as it landed: the same jump again from there adds no entry. */
   landed?: ViewLocation;
 };
 
@@ -63,6 +73,9 @@ type ViewLocation = { pageNumber: number; left: number; top: number };
 
 const sameLocation = (a: ViewLocation, b: ViewLocation) => a.pageNumber === b.pageNumber && a.left === b.left && a.top === b.top;
 
+/** Whether an entry holds a view to put back, where one the browser made holds only its index at first. */
+const placed = (view: PdfView | null): view is PdfView & { page: number } => view?.page !== undefined;
+
 export type PdfHistory = {
   pushCurrentPosition(): void;
   push(args: { namedDest: string | null; explicitDest: unknown[]; pageNumber: number }): void;
@@ -70,11 +83,29 @@ export type PdfHistory = {
   back(): void;
   forward(): void;
   /**
-   * Whether `state` is an entry this viewer wrote. A `hashchange` that lands
-   * on one is a Back or a Forward this history restores, so the viewer's own
-   * fragment jumps stand down for it.
+   * Called once, when the viewer's pages are laid out and before it opens at
+   * the sheet its address names. Puts the view where the entry the page is on
+   * last had it, and answers whether it did: true on a Back or a Forward onto
+   * this page from another, and on a reload, whose entry still holds its
+   * view; false on a fresh arrival, whose entry holds none, and which then
+   * opens as its address says. No view is written to history before this.
    */
-  owns(state: unknown): boolean;
+  open(): boolean;
+  /**
+   * Writes the entry's view back where Next has rewritten the entry without
+   * it, as a `router.refresh()` does. For whoever can tell that a refresh has
+   * landed; a no-op on an entry that still holds its view.
+   */
+  keep(): void;
+  /**
+   * Whether the page last came onto an entry by a Back or a Forward that this
+   * history answered by putting the view back. The viewer's own fragment
+   * jumps ask on a `hashchange`, and stand down for one that is such a step.
+   * Known as the step happens, so a jump that waits on something (a
+   * passage's text) gets the answer of the step it is for, whatever the entry
+   * has been told since.
+   */
+  restored(): boolean;
   destroy(): void;
 };
 
@@ -103,16 +134,63 @@ export function createPdfHistory({
   let settle: ReturnType<typeof setTimeout> | null = null;
   /** The furthest index an entry has been pushed at, so a document's GoForward never leaves the page. */
   let maxIndex = 0;
+  /** Whether `open()` has run. Until it has, no view is written. */
+  let opened = false;
+  /**
+   * The view of the entry the page is on, as this history last read it from
+   * the entry or wrote it there, and the fragment the address had then.
+   *
+   * **The entry itself can lose the field**: a `router.refresh()` rewrites
+   * the current entry with Next's fields alone. This copy is what the field
+   * is written back from, with the entry's index, destination and landing,
+   * which nothing else remembers. It is the entry's only while the page is
+   * still on that entry, so every way of changing entry brings it up to date:
+   * a push here, a `popstate`, a `hashchange`. The fragment is compared as
+   * well, for a push the router makes to this address.
+   */
+  let kept: { view: PdfView; hash: string } | null = null;
+  /**
+   * What the last entry seen at this address held beside the view, which is
+   * Next's own fields: what an entry the browser made is given (`adopt`).
+   */
+  let nextFields: Record<string, unknown> | null = null;
+  /** `restored()`'s answer. */
+  let restoredHere = false;
 
   const viewOf = (state: unknown): PdfView | null => {
     const view = isObject(state) ? state[FIELD] : null;
-    if (!isObject(view) || view.key !== key) return null;
-    return Number.isInteger(view.page) && Number.isInteger(view.index) ? (view as PdfView) : null;
+    if (!isObject(view) || view.key !== key || !Number.isInteger(view.index)) return null;
+    return view.page === undefined || Number.isInteger(view.page) ? (view as PdfView) : null;
+  };
+  const hold = (view: PdfView | null) => {
+    kept = view ? { view, hash: window.location.hash } : null;
+  };
+  const see = (state: Record<string, unknown>) => {
+    if (here() !== address) return;
+    nextFields = { ...state };
+    delete nextFields[FIELD];
   };
   {
-    const opened = viewOf(window.history.state);
-    if (opened) maxIndex = opened.index;
+    const state = window.history.state;
+    if (isObject(state)) see(state);
+    const found = viewOf(state);
+    hold(found);
+    if (found) maxIndex = found.index;
   }
+
+  /**
+   * The view of the entry the page is on: what the entry holds, or what it
+   * held before Next rewrote it. Null on an entry this history may not write
+   * (its state is null, or the address is another page's by now), and on one
+   * it hasn't written yet.
+   */
+  const current = (): PdfView | null => {
+    const state = window.history.state;
+    if (!isObject(state) || here() !== address) return null;
+    const written = viewOf(state);
+    if (kept && kept.hash === window.location.hash && (!written || written.index === kept.view.index)) return kept.view;
+    return written;
+  };
 
   const cancelSettle = () => {
     if (settle !== null) clearTimeout(settle);
@@ -122,47 +200,72 @@ export function createPdfHistory({
   /** Tells the current entry where the view is, keeping how it was reached. */
   const record = () => {
     cancelSettle();
+    if (!opened) return;
     const state = window.history.state;
     // Mid-navigation the address is already the next page's, and its entry is not ours to write.
     if (!isObject(state) || here() !== address) return;
-    const current = viewOf(state);
+    see(state);
+    const was = current();
     const at = latest ? { page: latest.pageNumber, left: latest.left, top: latest.top } : { page: viewer.currentPageNumber };
-    const view: PdfView = { key, index: current?.index ?? 0, dest: current?.dest ?? null, ...at };
-    const landed = current?.landed ?? (current?.dest && latest ? latest : undefined);
-    if (landed) view.landed = landed;
+    const view: PdfView = { key, index: was?.index ?? 0, dest: was?.dest ?? null, ...at };
+    if (was?.landed) view.landed = was.landed;
     window.history.replaceState({ ...state, [FIELD]: view }, "");
+    hold(view);
+  };
+
+  /**
+   * Measures where the jump that pushed the entry at `index` left the view.
+   *
+   * **A microtask after the push, by asking pdfjs.** The link service scrolls
+   * straight after `push` returns, in the same task, so by then the view is
+   * where the jump put it and nothing else has moved it. pdfjs would report
+   * it on the scroll event, which is too late (the reader may have scrolled
+   * on by then, and the first view this history saw would be theirs, not the
+   * landing) and never comes for a jump that moved nothing.
+   *
+   * Written to the entry at once, so an entry left within the second holds
+   * its view and its landing all the same.
+   */
+  const measureLanding = (index: number) => {
+    queueMicrotask(() => {
+      const before = latest;
+      // Reports the view through `updateviewarea`, synchronously; it reports nothing while no page is visible.
+      viewer.update();
+      if (latest === null || latest === before || kept?.view.index !== index) return;
+      kept = { ...kept, view: { ...kept.view, landed: latest } };
+      record();
+    });
   };
 
   const pushView = (page: number, dest: unknown[] | null) => {
+    if (!opened) return;
     const state = window.history.state;
     if (!isObject(state) || here() !== address) return;
-    const current = viewOf(state);
+    const was = current();
     // The same jump again, before the view has moved from where the last one
     // left it, adds nothing for Back to undo. Asked of where the jump landed
     // rather than of the entry's view, which the link service has just had
     // brought up to date (`pushCurrentPosition`).
-    if (current?.dest && dest && JSON.stringify(current.dest) === JSON.stringify(dest)) {
-      if (!current.landed || (latest !== null && sameLocation(current.landed, latest))) return;
+    if (was?.dest && dest && JSON.stringify(was.dest) === JSON.stringify(dest)) {
+      if (!was.landed || (latest !== null && sameLocation(was.landed, latest))) return;
     }
     record();
-    const index = (current?.index ?? 0) + 1;
+    const index = (was?.index ?? 0) + 1;
     maxIndex = index;
     const view: PdfView = { key, index, page, dest };
     window.history.pushState({ [FIELD]: view }, "");
+    hold(view);
+    if (dest) measureLanding(index);
   };
 
   const onViewArea = ({ location }: { location: ViewLocation }) => {
     latest = { pageNumber: location.pageNumber, left: location.left, top: location.top };
     cancelSettle();
-    settle = setTimeout(record, SETTLE_MS);
+    if (opened) settle = setTimeout(record, SETTLE_MS);
   };
 
-  const onPopState = (event: PopStateEvent) => {
-    // A pending write is the entry just left's, and would land on this one.
-    cancelSettle();
-    const view = viewOf(event.state);
-    if (!view) return;
-    // Straight to the viewer, not through the link service, which would push.
+  /** Straight to the viewer, not through the link service, which would push. */
+  const restore = (view: PdfView & { page: number }) => {
     if (view.left !== undefined && view.top !== undefined) {
       // `null` zoom keeps the reader's own; a top above the page's edge is the gap above it, as pdfjs's own restore allows.
       viewer.scrollPageIntoView({ pageNumber: view.page, destArray: [null, { name: "XYZ" }, view.left, view.top, null], allowNegativeOffset: true });
@@ -173,8 +276,66 @@ export function createPdfHistory({
     }
   };
 
+  /**
+   * Makes an entry the browser made (the header's null state) one this
+   * history can write: Next's fields, as the entry before it held them, and
+   * its place after that entry, `from`.
+   *
+   * **No view yet.** The fragment's own jump comes after this, on the
+   * `hashchange`, so the view now is still the one the reader left. Written
+   * here, a Forward onto this entry within the second would put that view
+   * back in place of the jump. The entry is told where the view is once it
+   * has rested, as any entry is, and until then it moves as its address says.
+   *
+   * **Only where Next's `__NA` is among the fields.** That is the one field
+   * its reload test reads. Without it this writes nothing, and the entry
+   * stays one the viewer leaves alone.
+   *
+   * **Counted as a navigation from the entry the page was on**, which is how
+   * a null entry is met while this history is listening. A Back or a Forward
+   * onto one made before the viewer mounted is counted the same way.
+   */
+  const adopt = (from: PdfView | null) => {
+    if (window.history.state !== null || here() !== address || !nextFields?.__NA) return;
+    const entry: PdfView = { key, index: (from?.index ?? 0) + 1 };
+    // A navigation, not a history step, so nothing lies ahead of it.
+    maxIndex = entry.index;
+    window.history.replaceState({ ...nextFields, [FIELD]: entry }, "");
+    hold(entry);
+    cancelSettle();
+    if (opened) settle = setTimeout(record, SETTLE_MS);
+  };
+
+  /** The page has come onto another entry: by a Back or a Forward, or by a fragment followed in the page. */
+  const arrive = (state: unknown): PdfView | null => {
+    const left = kept?.view ?? null;
+    const entry = viewOf(state);
+    restoredHere = placed(entry);
+    hold(entry);
+    if (isObject(state)) see(state);
+    else adopt(left);
+    return entry;
+  };
+
+  const onPopState = (event: PopStateEvent) => {
+    // A pending write is the entry just left's, and would land on this one.
+    cancelSettle();
+    const entry = arrive(event.state);
+    // Before the viewer has opened there are no pages to scroll, and `open()` restores this entry when there are.
+    if (placed(entry) && opened) restore(entry);
+  };
+
+  // A fragment followed in the page is a new entry, and not every browser need say so by a `popstate`.
+  const onHashChange = () => {
+    arrive(window.history.state);
+  };
+
+  // Added before the viewer's own `hashchange` listener, which asks
+  // `restored()`: in a browser that sends no `popstate` for a fragment
+  // navigation, this `hashchange` is where the answer changes.
   eventBus.on("updateviewarea", onViewArea);
   window.addEventListener("popstate", onPopState);
+  window.addEventListener("hashchange", onHashChange);
 
   return {
     pushCurrentPosition: record,
@@ -184,20 +345,36 @@ export function createPdfHistory({
       if (pageNumber !== viewer.currentPageNumber) pushView(pageNumber, null);
     },
     back: () => {
-      const view = viewOf(window.history.state);
+      const view = current();
       if (view && view.index > 0) window.history.back();
     },
     forward: () => {
-      const view = viewOf(window.history.state);
+      const view = current();
       if (view && view.index < maxIndex) window.history.forward();
     },
-    owns: (state) => viewOf(state) !== null,
+    open: () => {
+      opened = true;
+      const view = current();
+      if (!placed(view)) return false;
+      restore(view);
+      // So pdfjs knows where the view is before the scroll event tells it: a
+      // change of scale in between (the first fit to the container) scrolls
+      // back to the last place it measured, which is still the first sheet.
+      viewer.update();
+      return true;
+    },
+    keep: () => {
+      const state = window.history.state;
+      if (isObject(state) && viewOf(state) === null && current() !== null) record();
+    },
+    restored: () => restoredHere,
     // Writes nothing: by the time a page's effects are cleaned up, Next has
     // already written the next page's entry.
     destroy: () => {
       cancelSettle();
       eventBus.off("updateviewarea", onViewArea);
       window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("hashchange", onHashChange);
     },
   };
 }

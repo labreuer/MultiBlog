@@ -34,8 +34,9 @@ around it.
 ### Mistakes that fail no check
 
 Read these before changing code that takes a file's id, reads `file`, `file_version` or
-`file_page_text`, links to `/pdf/…`, or writes an anchor with a PDF target. That is search,
-MCP, anchored links, tags and the listings as much as the viewer. Each mistake compiles,
+`file_page_text`, links to `/pdf/…`, writes an anchor with a PDF target, or writes browser
+history on a PDF's page. That is search, MCP, anchored links, tags and the listings as much
+as the viewer. Each mistake compiles,
 lints and works on every file that has one version. CLAUDE.md points here and holds none of
 it, so this list is the whole of the warning.
 
@@ -87,15 +88,17 @@ it, so this list is the whole of the warning.
   client navigation to it, and the reader then arrives by a link they never followed, read
   as whichever version it names (§13, "Links into the file"). Such a link is a plain `<a>`,
   and the viewer's own going is `location.replace`.
-- **A history entry the viewer writes carries state and no URL, and none is written on or
-  pushed from an entry whose state is null** (§10d). Next reloads the page on a Back to an
-  entry with state it didn't write. A move meant to leave an entry goes through the link
-  service (`goToDestination`, `goToPage`), and a scroll straight through `viewer` leaves
-  none.
+- **A history entry the viewer writes carries state and no URL, and nothing is written on
+  or pushed from an entry whose state is null until it has Next's fields** (§10d). Next
+  reloads the page on a Back to an entry whose state lacks them, so an entry a fragment
+  navigation made is given the ones the entry before it held, and only then a view. A move
+  meant to leave an entry goes through the link service (`goToDestination`, `goToPage`),
+  and a scroll straight through `viewer` leaves none.
 
 `e2e/pdf-versions.spec.ts` guards the first three. `e2e/pdf-better-copy.spec.ts` guards the
 move and the maps: it undoes a carry from `file_anchor_move` alone and compares every row,
 and reads the same links through the viewer, MCP and the check.
+`e2e/pdf-history.spec.ts` guards the last.
 `e2e/pdf-version-upload.spec.ts` guards the rest, the races by making each happen: it holds
 a promotion open and starts five of the capture's six writers beside it (a draft's insert,
 a post's settle and the tray's add from three browser tabs, and MCP's `add_note` and
@@ -1344,33 +1347,58 @@ curl -s --data-binary '({ ...window.__pinch, pageScaleNow: visualViewport.scale,
 Three moves leave a browser history entry, so Back puts the view where the reader was
 before them: a link the document draws, an entry in the Contents pane, and the page box.
 Back and Forward between the entries put the view back to the point, at the reader's
-current zoom, not just to the page. `src/components/pdf/pdf-history.ts` holds it;
+current zoom, not just to the page. Coming back to the PDF from another page, and
+reloading it, open it at the point as well. `src/components/pdf/pdf-history.ts` holds it;
 `e2e/pdf-history.spec.ts` covers it.
 
 **Which moves.** Each of the three goes through pdfjs's link service: the link layer and
 the Contents pane call `goToDestination`, and the page box calls `goToPage`. Both call the
 history the service was given by `setHistory` before they scroll, so those call sites know
-nothing about history. Anything that scrolls `viewer` directly leaves no entry, and that is
+nothing about history. `goToDestination` also leaves a focus pending on the page it went
+to, which the viewer's event bus keeps from moving the view once the reader has gone on
+(§10, "Traps verified against 6.2.108"). Anything that scrolls `viewer` directly leaves no entry, and that is
 deliberate:
 
 - **‹ ›** step like a scroll. An entry per click would bury every other one, which is why
   pdfjs's own viewer and the browsers' viewers leave them out too.
 - A note's card, a tick on the strip, a fragment's passage, following another reader, and
-  the jump on arrival by `?sel=` are all positioning, not reading moves.
+  the jump on arrival by `?sel=` are all positioning, not reading moves. So are the jumps
+  the banners offer: to a followed link's part, and to a fragment's passage or its sheet
+  (`jumpToPage`).
+- **The viewer's own opening at a `#sheet=` or `#p=` pushes nothing**, and neither does
+  its jump when a fragment followed later names another sheet. The first is the arrival's
+  own entry. The second is on an entry the browser made for the fragment, which the
+  history takes on as below.
 - **Typing in the page box the page already shown leaves no entry**, because the box
   submits on every blur.
 - **The same jump twice adds one entry**, as long as the view hasn't moved from where the
-  first one landed.
+  first one landed. Where it landed is measured a microtask after the entry is pushed, by
+  asking pdfjs (`viewer.update()`): the link service scrolls in the same task as it
+  pushes, so the view is the landing then and nothing else has moved it. pdfjs's own
+  report comes on the scroll event, by when a reader who scrolls straight on has moved the
+  view, and not at all for a jump that moved nothing.
 
-**An entry is state on the page's own address; its URL never changes.** The state
-(`history.state.pdfView`) holds the view's top-left in PDF user space, as `updateviewarea`
-reports it (`location.left`/`top`), plus the destination the jump went to, for the moment
-before the view is measured. It is restored with an `XYZ` destination with a null zoom,
-which is how pdfjs's own history restores a position. The entry is told where the view is
-when the reader leaves it by a jump, and again a second after the view stops moving. The
-second write is how Forward returns to where the reader scrolled to, and how an entry that
-`router.refresh()` rewrote gets its position back (below). Writing no URL is what keeps the
-history out of everything else that reads the fragment:
+**An entry is state on the page's own address; its URL never changes.** The state is one
+field, `history.state.pdfView`, beside Next's own:
+
+- `key` says which viewer wrote it: the bytes' URL and the page's address. An entry is
+  put back only onto the sheets it was measured on.
+- `index` is its place among this viewer's entries, from 0. A document's GoBack and
+  GoForward actions read it, so neither leaves the page.
+- `page`, `left` and `top` are the view: the sheet, and the view's top-left in PDF user
+  space as `updateviewarea` reports it (`location.left`/`top`). An entry the browser made
+  holds none of the three until it is first told where the view is.
+- `dest` is the destination the jump went to, for an entry reached before its view is
+  measured.
+- `landed` is where that jump left the view, which is what tells the same jump made twice.
+
+A view is put back with an `XYZ` destination with a null zoom and `allowNegativeOffset`.
+That is the destination `PDFViewer` builds for itself to keep its place across a change of
+scale, so the point comes back at whatever zoom the reader now has. pdfjs's own history
+restores a position with the zoom it had. The entry is told where the view is
+three times: as a jump lands on it, when the reader leaves it by a jump, and a second after
+the view stops moving. The last is how Forward returns to where the reader scrolled to.
+Writing no URL is what keeps the history out of everything else that reads the fragment:
 
 - Going between our entries fires no `hashchange`. `PdfSurfaceClient` reads the fragment to
   decide which version to show, `use-pdf-fragment` resolves passages from it, and the
@@ -1378,26 +1406,85 @@ history out of everything else that reads the fragment:
 - No fragment reaches Next's router, so §0's last mistake can't happen.
 - No question arises of which version a `v=` should name.
 
-**Never on an entry whose state is null.** Such an entry was not written by Next: a
-fragment link followed inside the page, or a fragment typed into the address bar. Next
-16.2.11 reloads the whole page on a `popstate` to an entry whose state is an object without
-its own fields (`onPopState` in `app-router.js`). State given to such an entry, or an entry
-pushed from it (Next's patched `pushState` copies its fields from the current entry, and
-there are none to copy), costs the reader the page when they come back to it. From such an
-entry the viewer jumps as it would with no history, and Back from it is the browser's own
-fragment navigation, which the viewer's `hashchange` listener answers as it always did.
+**An entry the browser made is given Next's fields before anything else.** A fragment
+followed inside the page makes an entry whose state is null, which Next never hears of: a
+note's permalink (the time on its card), a passage link in the banner or in a note's body,
+a fragment typed into the address bar. Next 16.2.11 reloads the whole page on a `popstate`
+to an entry whose state is an object without its `__NA` (`onPopState` in `app-router.js`),
+and its patched `pushState` copies its fields from the current entry, where a null one has
+none. A view written to such an entry as it stands, or an entry pushed from it, would cost
+the reader the page when they come back to it. So when the page arrives on one (`popstate`
+or `hashchange`), the history writes it the fields the entry before it held, and its own
+index, one past that entry's (`adopt` in `pdf-history.ts`). A fragment navigation stays on
+the route, so those are the right fields, and they are what Next's own restore assumes of
+an entry without them (`restore-reducer.js`). From then on it is an entry like any other:
+a jump from it leaves an entry, and Back and Forward onto it put its view back.
 
-**A `hashchange` onto one of our entries is a Back the history has already restored.** An
-entry keeps the fragment the page had when it was written, so Back across a fragment
-entry changes the fragment as well. The viewer's own sheet jump and the surface's passage
-jump both check `history.owns(state)` and stand down. The passages are still drawn.
+- **It is given no view as it is made.** The fragment's own jump comes after, on the
+  `hashchange`, so the view at that moment is still the one the reader left. The entry is
+  told where the view is once it has rested, as any entry is, and a Forward onto it before
+  then moves as its address says.
+- **Only where `__NA` is among the fields the history has seen**, since that is the field
+  Next's reload test reads. Otherwise nothing is written, and from that entry the viewer
+  jumps as it would with no history.
+
+**A Back or a Forward onto an entry that holds a view is restored before the `hashchange`
+comes.** An entry keeps the fragment the page had when it was written, so Back across a
+fragment entry changes the fragment as well. The viewer's own sheet jump and the surface's
+passage jump both ask `history.restored()` and stand down. The passages are still drawn.
+The answer is set as the step happens, not read from the entry afterwards: a passage's
+jump waits on its text, and by then an entry a fragment navigation made has been told its
+view.
+
+**An entry that holds a view opens there.** Coming back to the PDF from another page
+remounts the viewer, and so does a reload; the entry still holds the view in both, since
+Next keeps an entry's state through a history step and through its first render. So once
+the pages are laid out the viewer asks the history first (`open()`), and an entry with a
+view is opened at it. A fresh arrival's entry holds none, and opens as its address says.
+Three jumps an arrival makes stand down for an entry opened this way (`reopened` on the
+viewer's handle): the viewer's own opening at a `#sheet=` or `#p=`, the jump to a fragment's
+first passage, and the jump to a followed `?sel=` link's first part. The passages and the
+parts are still drawn.
+
+- **No view is written before `open()`.** While a document loads, pdfjs reports the view
+  as the top of the first sheet. Written to the entry, that would replace the position the
+  viewer is about to open at. A link followed in that moment moves the view and leaves no
+  entry.
+- **The view kept is the last one written**, so a reader who leaves within a second of
+  scrolling comes back to where the view last rested.
 
 **What Next does on the way.** Next's own `popstate` handler runs first, and replays a
 history step on the same URL. That step keeps the entry's state
 (`preserveCustomHistoryState: true`). A refresh and a soft navigation don't: each rewrites
-the current entry with Next's fields only, which is why the entry is told its position
-again a second after the view stops moving. Whether that same-URL history step fetches page
+the current entry with Next's fields only. Whether that same-URL history step fetches page
 data is asserted in the spec's first test.
+
+**All of this is read from Next 16.2.11's source, and none of it is an API**, so a bump of
+`next` means reading these again (TODO.md, "The PDF viewer's history"). In
+`client/components/app-router.js`:
+
+- `onPopState` returns on a null state, reloads the page on an object without `__NA`, and
+  otherwise replays the step from the entry's tree.
+- The patched `pushState` and `replaceState` copy `__NA` and the tree from the current
+  entry onto a state that lacks them, and tell the router nothing when no URL is passed.
+- `HistoryUpdater` rewrites the current entry on every change of router state, in a
+  `useInsertionEffect`, with the URL the router knows. It keeps the page's own fields only
+  for a history step and the first render (`preserveCustomHistoryState`).
+
+And in `router-reducer/reducers/restore-reducer.js`, a step onto an entry with no tree
+keeps the tree the router has, which its comment says is for a fragment followed by an
+ordinary link. The history gives such an entry the tree of the entry before it on the
+same reasoning: a fragment navigation stays on the route.
+
+**A refresh costs the entry its view, and the history writes it back.** Posting a note,
+editing one and tagging all end in `router.refresh()`. The history keeps a copy in memory
+of the view of the entry the page is on, with the entry's index, destination and landing,
+which the entry alone remembers. The copy is brought up to date by every way of changing
+entry (a push here, a `popstate`, a `hashchange`), so it is only ever the current entry's.
+`PdfAnnotationSurface` calls `history.keep()` when its server props change, which is how
+the island learns a refresh has landed, and the view is written back from the copy then.
+Left to the next time the view moves, a Back and a Forward with no scroll between would
+find the entry without one and leave the view where Back put it.
 
 **pdfjs's `PDFHistory` is not used**, for four reasons, each verified against 6.2.108:
 
@@ -1406,15 +1493,20 @@ data is asserted in the spec's first test.
    fires `hashchange`, so the version decision above runs again, and it can send the reader
    to another version's address. Next's `pushState` patch also copies the hashed URL into
    the router.
-2. With `updateUrl: false` it restores an entry through `linkService.setHash`, which reads
-   only `page=`, `zoom=` and `nameddest=`. Back to an entry opened by `#sheet=` or `#p=` then
-   does nothing. It also declines to record such an entry until about fifty view updates
-   have passed.
-3. Its `reset()` writes history from its page-hide path. When the viewer unmounts on a
-   client navigation, Next has already written the next page's entry (in a
-   `useInsertionEffect`), so the write can push a stray entry onto that page.
-4. A second after any scroll that follows a jump, it pushes another entry, after following
-   another reader or a note's jump as much as after reading.
+2. With `updateUrl: false` it restores an entry that holds no destination through
+   `linkService.setHash`. That reads pdfjs's own parameters (`page=`, `zoom=`,
+   `nameddest=`, `search=` with `phrase=`, `pagemode=`), or takes a fragment with no `=`
+   for a destination's name or array, and reads none of ours. Back to an entry opened by
+   `#sheet=` or `#p=` then does nothing. The position on such an entry is not recorded
+   either, until more than fifty view updates have come (`POSITION_UPDATED_THRESHOLD`).
+3. Its `reset()` writes history from its page-hide path, wherever the entry the reader is
+   on is a position's and not a jump's, or there is none yet. When the viewer unmounts on
+   a client navigation, Next has already written the next page's entry (in a
+   `useInsertionEffect`), so the write lands on that page's entry: the PDF's position in
+   its state, and with `updateUrl` a `#page=…` on its address.
+4. A second after a scroll that takes the view off the sheet a jump went to, it pushes an
+   entry for the position, and keeps that one up to date from then on. It does so after
+   following another reader or a note's jump as much as after reading.
 
 The replacement implements just what the link service calls (`pushCurrentPosition`, `push`,
 `pushPage`, `back`, `forward`; nothing else in pdfjs reads it), and writes nothing on
@@ -1424,9 +1516,18 @@ unmount.
 
 - A link pdfjs draws has an `href` like `#%5B…%5D` (`getDestinationHash`), a fragment our
   grammar doesn't read. Opening one in a new tab opens the PDF at its first sheet.
-- Coming back to the PDF from another page goes by Next and remounts the viewer, which then
-  opens as a fresh arrival rather than at the position the entry holds.
-- A reload opens at the fragment, not at the position the entry holds.
+- A refresh that never reaches the surface's props leaves the entry without its view until
+  the view next moves.
+- A refresh on an entry a fragment navigation made, before any history step has come back
+  onto it, takes the fragment off the address: Next rewrites the entry with the URL it
+  knows, and it has not heard of the fragment. The history's copy of the entry is kept by
+  fragment, so the entry's index goes with it, and a document's GoBack does nothing from
+  there until the next jump.
+- An entry the browser made before the viewer was listening (a fragment followed while
+  the viewer's code was still loading) is taken on when a Back or a Forward first comes
+  onto it, and is counted then as a navigation from the entry the reader left. Its index
+  is one past that entry's whichever side it lies on, so a document's GoForward does
+  nothing from it.
 
 ---
 

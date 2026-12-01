@@ -57,10 +57,23 @@ async function scrollBy(page: Page, delta: number) {
 
 /**
  * What the current history entry holds of the view (`history.state.pdfView`,
- * pdf-history.ts), or null where it holds none.
+ * pdf-history.ts), or null where it holds none. An entry a fragment
+ * navigation made holds its index alone until the view has rested.
  */
 function entryView(page: Page): Promise<{ index: number; page?: number; top?: number } | null> {
   return page.evaluate(() => (history.state as { pdfView?: { index: number; page?: number; top?: number } } | null)?.pdfView ?? null);
+}
+
+/**
+ * Scrolls on, and waits for the entry to be told where the view came to rest:
+ * a second after it stops (`SETTLE_MS`). Waited for on the entry itself, which
+ * is the thing a Back, a reload or a refresh then reads.
+ */
+async function scrollAndSettle(page: Page, delta: number): Promise<number> {
+  const told = (await entryView(page))?.top;
+  await scrollBy(page, delta);
+  await expect.poll(async () => (await entryView(page))?.top, { timeout: 10_000 }).not.toBe(told);
+  return scrollTop(page);
 }
 
 /** A link the document draws on a sheet: pdfjs's own `<a>` in its annotation layer. */
@@ -188,6 +201,27 @@ test.describe("pdf viewer history", () => {
     expect(await stillTheSameDocument(page)).toBe(true);
   });
 
+  test("the same Contents entry again, after scrolling straight on from it, leaves an entry", async ({ page }) => {
+    await openContents(page);
+    const opened = await page.evaluate(() => history.length);
+
+    await page.getByRole("treeitem", { name: "Middle" }).click();
+    await expect(pageBox(page)).toHaveValue("5");
+
+    // Straight on, inside the second the entry waits before it is told where
+    // the view rests: where the jump landed is measured as it lands, so this
+    // is a view that has moved, and the place Back should return to.
+    const scrolledTo = await scrollAndSettle(page, 80);
+
+    await page.getByRole("treeitem", { name: "Middle" }).click();
+    await expect.poll(() => scrollTop(page)).toBeLessThan(scrolledTo - 40);
+    expect(await page.evaluate(() => history.length)).toBe(opened + 2);
+
+    await page.goBack();
+    await expect.poll(() => scrollTop(page)).toBeCloseTo(scrolledTo, -1);
+    expect(await stillTheSameDocument(page)).toBe(true);
+  });
+
   test("the page box leaves an entry; the step buttons and the page already shown leave none", async ({ page }) => {
     const opened = await page.evaluate(() => history.length);
 
@@ -244,34 +278,81 @@ test.describe("pdf viewer history", () => {
     expect(await page.evaluate(() => document.activeElement?.classList.contains("textLayer") ?? false)).toBe(false);
   });
 
-  test("a fragment followed in the page keeps Back and Forward working, and never reloads the page", async ({ page }) => {
+  test("a fragment followed in the page leaves an entry the history works from, and never reloads the page", async ({ page }) => {
     await openContents(page);
     await page.getByRole("treeitem", { name: "Middle" }).click();
     await expect(pageBox(page)).toHaveValue("5");
 
-    // A fragment navigation: an entry Next didn't write, whose state is null.
+    // A fragment navigation: an entry the browser made, with no state. The
+    // history gives it Next's fields and its place after the entry it was
+    // made from, and tells it where the view is once that has rested.
     await page.evaluate(() => {
       window.location.hash = "sheet=3";
     });
     await expect(pageBox(page)).toHaveValue("3");
+    await expect.poll(async () => (await entryView(page))?.index).toBe(2);
+    expect(await page.evaluate(() => (history.state as { __NA?: boolean } | null)?.__NA)).toBe(true);
+    await expect.poll(async () => (await entryView(page))?.page, { timeout: 10_000 }).toBe(3);
+    const atFragment = await scrollTop(page);
 
-    // A jump from that entry writes nothing to history (pdf-history.ts's
-    // header), and must still move the view.
-    const fromFragment = await page.evaluate(() => history.length);
+    // A jump from that entry leaves an entry, as from any other.
     await page.getByRole("treeitem", { name: "Close" }).click();
     await expect(pageBox(page)).toHaveValue("7");
-    expect(await page.evaluate(() => history.length)).toBe(fromFragment);
+    expect((await entryView(page))?.index).toBe(3);
 
-    // Back across the fragment to the viewer's own entry, by state.
+    // Back onto the fragment's entry, to its view.
+    await page.goBack();
+    await expect(pageBox(page)).toHaveValue("3");
+    await expect.poll(() => scrollTop(page)).toBeCloseTo(atFragment, -1);
+    // Back across the fragment to the entry before it.
     await page.goBack();
     await expect(pageBox(page)).toHaveValue("5");
-    // Forward onto the fragment's entry: the fragment's own jump.
     await page.goForward();
     await expect(pageBox(page)).toHaveValue("3");
+    await page.goForward();
+    await expect(pageBox(page)).toHaveValue("7");
+
+    await page.goBack();
     await page.goBack();
     await page.goBack();
     await expect(pageBox(page)).toHaveValue("1");
     expect(await stillTheSameDocument(page)).toBe(true);
+  });
+
+  test("a note's permalink leaves an entry that Back and Forward work across", async ({ page }) => {
+    const noted = await createTestFile({ ownerEmail: ADMIN_EMAIL, visibility: "SHARED", pages: PAGES, outline: OUTLINE });
+    try {
+      const body = "A note to link to.";
+      await createTestAnnotation({ fileId: noted.id, authorEmail: ADMIN_EMAIL, bodyText: body, pdfRect: { sheet: 1, rect: [72, 600, 300, 640] } });
+      await gotoOk(page, `/pdf/${noted.slug}`);
+      await waitForViewer(page);
+      await markDocument(page);
+
+      // The time on a card is its permalink, a plain fragment link: the
+      // commonest way a reader makes an entry the browser wrote.
+      await page.getByRole("tab", { name: "Annotations" }).click();
+      const card = page.locator("[data-comment-id]").filter({ hasText: body }).first();
+      await card.locator("a[id][href^='#']").first().click();
+      await expect.poll(() => page.evaluate(() => window.location.hash)).not.toBe("");
+      await expect.poll(async () => (await entryView(page))?.index).toBe(1);
+
+      await openContents(page);
+      await page.getByRole("treeitem", { name: "Middle" }).click();
+      await expect(pageBox(page)).toHaveValue("5");
+      expect((await entryView(page))?.index).toBe(2);
+
+      await page.goBack();
+      await expect(pageBox(page)).toHaveValue("1");
+      expect(await page.evaluate(() => window.location.hash)).not.toBe("");
+      await page.goBack();
+      await expect.poll(() => page.evaluate(() => window.location.hash)).toBe("");
+      await page.goForward();
+      await page.goForward();
+      await expect(pageBox(page)).toHaveValue("5");
+      expect(await stillTheSameDocument(page)).toBe(true);
+    } finally {
+      await deleteTestFile(noted.id);
+    }
   });
 
   test("a link under a note's highlight is followed, and the side panel stays on its tab", async ({ page }) => {
@@ -299,6 +380,78 @@ test.describe("pdf viewer history", () => {
     } finally {
       await deleteTestFile(noted.id);
     }
+  });
+
+  test("a reload, and Back from another page, open the PDF where the reader left it", async ({ page }) => {
+    // Opened by `#sheet=`, so the view the entry holds is told apart from the
+    // sheet its address names, which a fresh arrival opens at.
+    await gotoOk(page, "/files");
+    await gotoOk(page, `/pdf/${file.slug}#sheet=2`);
+    await waitForViewer(page);
+    await expect(pageBox(page)).toHaveValue("2");
+
+    await openContents(page);
+    await page.getByRole("treeitem", { name: "Middle" }).click();
+    await expect(pageBox(page)).toHaveValue("5");
+    const left = await scrollAndSettle(page, 60);
+
+    await page.reload();
+    await waitForViewer(page);
+    await expect.poll(() => scrollTop(page)).toBeCloseTo(left, -1);
+    await expect(pageBox(page)).toHaveValue("5");
+
+    // To another page and back: the viewer mounts again on the same entry.
+    await gotoOk(page, "/files");
+    await page.goBack();
+    await waitForViewer(page);
+    await expect.poll(() => scrollTop(page)).toBeCloseTo(left, -1);
+    await expect(pageBox(page)).toHaveValue("5");
+
+    // The entry the reader jumped from holds its own view, not the top of the sheet its address names.
+    await page.goBack();
+    await expect(pageBox(page)).toHaveValue("2");
+
+    // And a fresh arrival at the same address is a new entry, which holds no view.
+    await gotoOk(page, "/files");
+    await gotoOk(page, `/pdf/${file.slug}#sheet=2`);
+    await waitForViewer(page);
+    await expect(pageBox(page)).toHaveValue("2");
+    await expect.poll(() => scrollTop(page)).not.toBeCloseTo(left, -1);
+  });
+
+  test("a refresh costs the entry its view, which is written back without a scroll", async ({ page }) => {
+    await openContents(page);
+    await page.getByRole("treeitem", { name: "Middle" }).click();
+    await expect(pageBox(page)).toHaveValue("5");
+    const there = await scrollAndSettle(page, 60);
+    expect((await entryView(page))?.index).toBe(1);
+
+    // A field of the spec's own beside the viewer's, to see the refresh land:
+    // Next rewrites the entry with its own fields alone (docs/PDF.md §10d),
+    // so the field going is the rewrite having happened.
+    //
+    // Asked for again until it does: a refresh is a transition, and on this
+    // page one can go uncommitted with nothing to show for it (CLAUDE.md's
+    // `router.refresh()` invariant).
+    await page.evaluate(() => {
+      history.replaceState({ ...history.state, historySpecMark: true }, "");
+    });
+    await expect(async () => {
+      await page.evaluate(() => (window as unknown as { next: { router: { refresh(): void } } }).next.router.refresh());
+      await expect
+        .poll(() => page.evaluate(() => (history.state as { historySpecMark?: true } | null)?.historySpecMark ?? null), { timeout: 4_000 })
+        .toBeNull();
+    }).toPass({ timeout: 30_000 });
+
+    // Back with its index, which nothing but the viewer's own copy remembers.
+    await expect.poll(async () => (await entryView(page))?.index).toBe(1);
+
+    await page.goBack();
+    await expect(pageBox(page)).toHaveValue("1");
+    await page.goForward();
+    await expect.poll(() => scrollTop(page)).toBeCloseTo(there, -1);
+    await expect(pageBox(page)).toHaveValue("5");
+    expect(await stillTheSameDocument(page)).toBe(true);
   });
 
   test("Back from the viewer's first entry leaves the PDF as it always did", async ({ page }) => {

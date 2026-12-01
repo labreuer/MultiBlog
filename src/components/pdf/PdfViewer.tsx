@@ -42,8 +42,15 @@ export type PdfViewerHandle = {
    * (docs/PDF.md §10d); a scroll straight through `viewer` leaves none.
    */
   linkService: InstanceType<typeof pdfjsViewer.PDFLinkService>;
-  /** The link service's history, for a fragment jump to ask whether a `hashchange` is a Back it restores. */
+  /** The link service's history, for a fragment jump to ask whether a `hashchange` is a Back it has restored. */
   history: PdfHistory;
+  /**
+   * Whether the viewer opened where the history entry it is on last had the
+   * view: a Back or a Forward onto this page from another, or a reload
+   * (docs/PDF.md §10d). The jumps an arrival makes stand down for it, as the
+   * viewer's own opening at a `#sheet=` has.
+   */
+  reopened: boolean;
   pdf: pdfjs.PDFDocumentProxy;
   offsets: PageOffsets;
   container: HTMLDivElement;
@@ -244,7 +251,7 @@ export default function PdfViewer({
     linkService.setViewer(viewer);
     // docs/PDF.md §10d. Ours rather than pdfjs's `PDFHistory`; pdf-history.ts
     // says why. Before the document, since it measures the view from the
-    // first `updateviewarea`.
+    // first `updateviewarea`; it writes nothing until `open()`, below.
     const history = createPdfHistory({ viewer, eventBus, fileUrl });
     linkService.setHistory(history);
 
@@ -295,7 +302,7 @@ export default function PdfViewer({
     // to arrive completes: `pagesinit` for the layout, the dimension table for
     // the geometry every rail is computed against.
     let pagesReady = false;
-    let pending: PdfViewerHandle | null = null;
+    let pending: Omit<PdfViewerHandle, "reopened"> | null = null;
 
     const completeReady = () => {
       if (!pagesReady || !pending || cancelled) return;
@@ -312,19 +319,25 @@ export default function PdfViewer({
       // Settable only once the first page has been laid out; assigning earlier
       // is silently dropped and the viewer opens at some default.
       viewer.currentScaleValue = "page-width";
+      // An entry that holds a view opens there (docs/PDF.md §10d): the reader
+      // has come back to this page, or reloaded it, and where they left it
+      // comes before the sheet its address names. After the scale, for the
+      // reason below.
+      const reopened = history.open();
       // `#sheet=<n>` or `#p=<label>` (pdf-open-params.ts) — a search hit on a
       // page opens the document there (docs/FULLTEXT.md §7). After the scale,
       // since a page jump is a scroll position and the scale change would
       // move it, and after the labels have been read, since a `p=` needs them.
       // Only a page the surface reads on this version (`opensAt`): the sheet
       // another version's link names is a sheet of other bytes.
-      const namedPage = pageFromHash(window.location.hash);
+      const namedPage = reopened ? null : pageFromHash(window.location.hash);
       const askedSheet = namedPage && sheetToOpen(namedPage, opensAtRef.current, pending.ownPageLabels, pending.pdf.numPages);
       if (askedSheet) viewer.currentPageNumber = askedSheet;
-      handleRef.current = pending;
-      setPageLabels(pending.pageLabels);
+      const handle: PdfViewerHandle = { ...pending, reopened };
+      handleRef.current = handle;
+      setPageLabels(handle.pageLabels);
       setStatus("ready");
-      onReadyRef.current?.(pending);
+      onReadyRef.current?.(handle);
     };
 
     const onPagesInit = () => {
@@ -335,10 +348,11 @@ export default function PdfViewer({
 
     // The same parameter arriving after load: following a second page link
     // into a document already open changes only the fragment. Not on a Back
-    // or a Forward to an entry the history wrote, which has already put the
-    // view back where the reader left it (docs/PDF.md §10d).
+    // or a Forward to an entry that holds a view, which the history has
+    // already put back where the reader left it (docs/PDF.md §10d). It hears
+    // of the step first: its listeners are added before this one.
     const onHashChange = () => {
-      if (history.owns(window.history.state)) return;
+      if (history.restored()) return;
       const named = pageFromHash(window.location.hash);
       const handle = handleRef.current;
       const sheet = named && handle && sheetToOpen(named, opensAtRef.current, handle.ownPageLabels, handle.pdf.numPages);

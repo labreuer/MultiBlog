@@ -317,6 +317,15 @@ export default function PdfAnnotationSurface({
       .catch(() => {});
   }, [fileId, version.id, entries]);
 
+  // A refresh rewrites the current history entry without the view the
+  // viewer's history keeps on it (docs/PDF.md §10d), and new server props are
+  // how this island learns that one has landed: `entries` is a new array on
+  // every server render. Written back here, and not left to the next time the
+  // view moves, so a Back and a Forward with no scroll between still find it.
+  useEffect(() => {
+    handleRef.current?.history.keep();
+  }, [entries]);
+
   const entriesRef = useRef(liveEntries);
   useEffect(() => {
     entriesRef.current = liveEntries;
@@ -950,12 +959,17 @@ export default function PdfAnnotationSurface({
   // viewer says it's ready: the banner can't do this itself here (the doc
   // side's DOM-query retry has nothing to query — quads live in a
   // canvas-positioned layer), so the surface, which knows `ready`, owns it.
+  //
+  // Not where the viewer opened on the view its history entry held (a Back
+  // onto this page, or a reload: docs/PDF.md §10d). The reader is back where
+  // they left it, and the link's parts are still drawn.
   const linkJumpedRef = useRef(false);
   useEffect(() => {
     if (!ready || linkJumpedRef.current) return;
     const first = linkPartsRef.current[0];
     if (!first) return;
     linkJumpedRef.current = true;
+    if (handleRef.current?.reopened) return;
     jumpToTarget(first.target);
   }, [ready, jumpToTarget]);
 
@@ -964,15 +978,16 @@ export default function PdfAnnotationSurface({
   // already opened at the first `#sheet=`; this lands the first passage found
   // the way any jump lands a passage. On arrival a followed ?sel= link keeps
   // its own jump, and both are drawn. A hashchange that is a Back or a Forward
-  // to an entry the viewer's history wrote draws its passages and leaves the
-  // view where that history put it back (docs/PDF.md §10d).
+  // to an entry holding a view draws its passages and leaves the view where
+  // the viewer's history put it back (docs/PDF.md §10d), and so does an
+  // arrival the viewer opened on such an entry's view.
   const fragmentJumpedRef = useRef(0);
   useEffect(() => {
     if (!ready || fragment.resolution === fragmentJumpedRef.current) return;
     const firstResolution = fragmentJumpedRef.current === 0;
     fragmentJumpedRef.current = fragment.resolution;
-    if (firstResolution && linkPartsRef.current.length > 0) return;
-    if (!firstResolution && handleRef.current?.history.owns(window.history.state)) return;
+    if (firstResolution && (linkPartsRef.current.length > 0 || handleRef.current?.reopened)) return;
+    if (!firstResolution && handleRef.current?.history.restored()) return;
     const first = fragment.regions.find((region) => region.target !== null)?.target;
     if (first) jumpToTarget(first);
   }, [ready, fragment, jumpToTarget]);
