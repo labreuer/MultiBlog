@@ -8,7 +8,9 @@ import { extractPdfMetadata, type PdfMetadata, type StoredOutlineEntry } from ".
 // `file_version` (they are a property of the bytes, so not on
 // `file_page_text`, whose rows are per text version), filled lazily on first
 // read — following `storedPageText`'s precedent, so there is no deploy-time
-// backfill to forget.
+// backfill to forget. The PDF's own page is one such reader: it asks only
+// what is stored (`hasStoredOutline`) and has a version with nothing stored
+// filled after its response (docs/PDF.md §10a).
 //
 // **By version** (docs/PDF.md §13, "Versions"): a caller that means the
 // latest passes `file.current_version_id`. The fill parses for seconds and
@@ -41,6 +43,16 @@ export async function pdfMetadata(fileVersionId: string): Promise<PdfMetadata | 
     inFlight.set(fileVersionId, pending);
   }
   return pending;
+}
+
+/**
+ * Whether a version's PDF has an outline, by what is stored: null where
+ * nothing is stored yet. It never parses, so a page's render can ask;
+ * `pdfMetadata` is what fills a version that answers null here.
+ */
+export async function hasStoredOutline(fileVersionId: string): Promise<boolean | null> {
+  const row = await prisma.fileVersion.findUnique({ where: { id: fileVersionId }, select: { outline: true } });
+  return Array.isArray(row?.outline) ? row.outline.length > 0 : null;
 }
 
 async function fill(fileVersionId: string, sha256: string): Promise<PdfMetadata | null> {

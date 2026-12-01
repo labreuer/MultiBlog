@@ -77,6 +77,8 @@ export default function PdfSurfaceClient(props: {
   /** The file's manage page, for whoever may manage it (a waiting version's banner links it); null for every other reader. */
   manageHref: string | null;
   fileUrl: string;
+  /** Whether the document has an outline, by what the server has stored of it; null where it has nothing stored. */
+  hasOutline: boolean | null;
   title: string;
   /** The notes on the version shown, with the file's own. */
   entries: PdfAnnotationEntry[];

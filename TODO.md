@@ -365,6 +365,85 @@ the same page in at that card. Either make each a plain `<a>`, or look for the f
 before the next Next bump and drop the workarounds. `e2e/pdf-version-upload.spec.ts` asserts
 exact addresses (`expectAddress`), which is what shows a fragment written twice.
 
+## The PDF viewer's history: what it leans on in Next, and what it leaves (docs/PDF.md §10d)
+
+**Status:** built. The first item is a standing check, the second one look in a browser,
+and the rest are noted so they are not taken for oversights.
+
+- **Before any Next bump, read §10d's list of what is taken from Next's source again**
+  (`app-router.js`'s `onPopState`, its patched `pushState` and `replaceState`, and
+  `HistoryUpdater`; `restore-reducer.js` and `server-action-reducer.js`;
+  `completeTraverseNavigation`, `createInitialRouterState` and `discoverKnownRoute`), then
+  run `e2e/pdf-history.spec.ts`. None of it is an API. The costly failure is silent in
+  everyday use: if Next's reload test comes to read something other than `__NA`, a Back
+  onto an entry the viewer wrote reloads the page, and so does one onto an entry a
+  fragment navigation made. One more thing to read then: `layout-router.js` keeps a page
+  left by a client navigation alive in an `Activity` only under `__NEXT_CACHE_COMPONENTS`,
+  which is off here. With it on, a Back onto the PDF would show the same mounted viewer
+  and not a new one, and everything that counts on a mount (`history.open()`, the
+  surface's once-per-arrival refs) would need looking at.
+- **What a note written on a fragment-made entry does is read from source and has not been
+  seen in a browser** (§10d, "Not covered"): the action that saves it should push a new
+  entry at the address without the fragment, and the refresh after it rewrites that one.
+  A push for a server action on an address the router doesn't know would be Next's
+  behaviour on any page, a doc's card links included. On a PDF the new entry also starts
+  without a view or an index. Worth one look in a browser: follow a note's permalink, post
+  a reply, and read the address and `history.length`. If it holds, the entry could be
+  taken on as a fragment's is (`adopt`), by its place after the one it was pushed from.
+- **A navigation that changes only `?sel=` keeps the old history.** The history takes the
+  page's address once, when the viewer is made, and the viewer's effect is keyed on the
+  bytes' URL alone. Next keeps a segment's state across a change of query, and the surface
+  is keyed on the version, so going between `/pdf/x` and `/pdf/x?sel=…` without a load
+  leaves a history whose address is the old one: it writes nothing, so jumps leave no
+  entries and Back leaves the PDF, until the next load. Nothing is corrupted. No link in
+  the app goes between the two that way; a history step across several entries could.
+  Read from source, not seen in a browser. Keying the viewer on the address as well would
+  remount it, which is a reload of the document, so the fix is for the history to take a
+  new address without one.
+- **Not covered, by decision or for want of a case** (§10d, "Not covered"): a link pdfjs
+  draws opened in a new tab lands on the first sheet, since its `href` is no fragment of
+  ours; a refresh that never reaches the surface's props leaves the entry without its view
+  until the view next moves; and an entry the browser made before the viewer was listening
+  gets an index one too high.
+- **The focus pdfjs leaves pending after a jump still lands on its page's text layer, late,
+  while that page is in view** (docs/PDF.md §10's traps): a jump to a page already drawn,
+  then a change of zoom, moves the keyboard's focus off the zoom control, without
+  scrolling. Read from pdfjs's source and not tried. Dropping a focus that old would need
+  the listener's age, which pdfjs keeps to itself.
+- **Measuring where a jump landed moves the page box a frame early.** `measureLanding`
+  asks pdfjs for the view (`viewer.update()`), which also sets the current page to the one
+  most in view. For a jump that moved nothing, the box then shows that page and not the
+  one the destination names. Cosmetic.
+- **`rscRequestsDuring` counts every page-data request in its window**, a `<Link>`'s
+  prefetch among them. A history step makes Next look at its visible links again
+  (`pingVisibleLinks`), so a prefetch that comes late could fail the spec's "fetch
+  nothing" with a request the step didn't need. Not seen yet. If it is, count only
+  requests for the PDF's own path.
+- **Tests that would be worth having:** a `hashchange` that is a restored step standing
+  the viewer's and the surface's jumps down, a document's GoBack and GoForward actions, a
+  restore at a zoom changed since the entry was written, a fragment followed before the
+  viewer has opened, a passage link followed on a `?sel=` page (the fixture makes no link
+  with a PDF part), and a file with two versions, where one version's page must not take
+  the view an entry holds for the other (the key). Most Back assertions in the spec check
+  the page number alone.
+
+## A PDF's stored outline: the version that can't be read, and the query (docs/PDF.md §10a)
+
+**Status:** low priority, noted from a review.
+
+- **A version whose labels and outline can't be extracted is parsed again on every view of
+  its page.** `fill` (`src/lib/pdf-metadata.ts`) stores nothing when the extraction throws,
+  so `hasStoredOutline` goes on answering null and the page's `after()` reads the whole
+  file each time, logging each failure. Storing an empty answer would stop it, at the cost
+  of never trying again after a pdfjs bump that could read the file; a marker that names
+  the pdfjs version that failed would keep both.
+- **`hasStoredOutline` is a query of its own on every render, and fetches the whole
+  outline to ask whether it is empty.** A book's outline is some hundreds of entries. The
+  page already loads the version's row, so the answer could come with that, or the query
+  could ask only for the outline's length.
+- **No test opens a PDF whose version has nothing stored**, the case the hint is null
+  for: the e2e fixture stores labels and an outline as an upload does.
+
 ## An upload refused before its body is read resets the connection (docs/PDF.md §2a)
 
 **Status:** low priority. `POST /api/files/upload` answers 401 and 403 without reading the

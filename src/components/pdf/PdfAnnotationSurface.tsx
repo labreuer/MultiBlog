@@ -75,6 +75,16 @@ const ANNOTATIONS_PANE = "annotations";
 const METADATA_PANE = "metadata";
 const COLLAB_PANE = "collab";
 
+/**
+ * Whether a fragment is a note's permalink: a bare name, with no `=`, where
+ * every fragment that names a page or a passage is parameters
+ * (src/lib/pdf-open-params.ts).
+ */
+function isNoteFragment(hash: string): boolean {
+  const fragment = hash.replace(/^#/, "");
+  return fragment !== "" && !fragment.includes("=");
+}
+
 // How long a selection has to stop changing before it's captured. Matches
 // AnnotationNode's constant of the same name, for the same reason: a drag emits
 // a selection update per pixel, and each capture behind this one is a pdfjs
@@ -104,6 +114,12 @@ type Props = {
   /** The file's manage page, for whoever may manage it (a waiting version's banner links it); null for every other reader. */
   manageHref: string | null;
   fileUrl: string;
+  /**
+   * Whether the document has an outline, as the server has it stored, or null
+   * where it has nothing stored. It stands in for the document's own answer
+   * until that arrives (`activePane`).
+   */
+  hasOutline: boolean | null;
   title: string;
   entries: PdfAnnotationEntry[];
   /** The file's notes on its other versions — refetched alongside `entries`. */
@@ -135,6 +151,7 @@ export default function PdfAnnotationSurface({
   linkVersions,
   manageHref,
   fileUrl,
+  hasOutline,
   title,
   entries,
   elsewhere,
@@ -168,13 +185,25 @@ export default function PdfAnnotationSurface({
   const [panelOpen, setPanelOpen] = useState(
     () => window.matchMedia(POSITIONED_MEDIA_QUERY).matches,
   );
-  const [activePane, setActivePane] = useState(ANNOTATIONS_PANE);
+  // The tab the reader picked, or null while they haven't, when the panel
+  // shows Contents or Annotations by whether the document has an outline
+  // (`activePane`, below the outline). A link to a note picks Annotations for
+  // them: the card it names is in that pane, and the browser can't scroll to
+  // a card in a pane that isn't displayed.
+  const [chosenPane, setChosenPane] = useState<string | null>(() => (isNoteFragment(window.location.hash) ? ANNOTATIONS_PANE : null));
+  useEffect(() => {
+    const onHashChange = () => {
+      if (isNoteFragment(window.location.hash)) setChosenPane(ANNOTATIONS_PANE);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
   // What every capture made here names: this version, and whether the page is
   // the bare address or the version's own (docs/PDF.md §13, "Versions").
   const captureOrigin = useMemo(() => ({ fileVersionId: version.id, address: version.address }), [version.id, version.address]);
   const showAnnotationsPane = useCallback(() => {
     setPanelOpen(true);
-    setActivePane(ANNOTATIONS_PANE);
+    setChosenPane(ANNOTATIONS_PANE);
   }, []);
   const [positioned, setPositioned] = useState(false);
   // The captured selection waiting to become an annotation, plus a token that
@@ -287,6 +316,15 @@ export default function PdfAnnotationSurface({
       // costs is the wait this exists to remove.
       .catch(() => {});
   }, [fileId, version.id, entries]);
+
+  // A refresh rewrites the current history entry without the view the
+  // viewer's history keeps on it (docs/PDF.md §10d), and new server props are
+  // how this island learns that one has landed: `entries` is a new array on
+  // every server render. Written back here, and not left to the next time the
+  // view moves, so a Back and a Forward with no scroll between still find it.
+  useEffect(() => {
+    handleRef.current?.history.keep();
+  }, [entries]);
 
   const entriesRef = useRef(liveEntries);
   useEffect(() => {
@@ -436,6 +474,20 @@ export default function PdfAnnotationSurface({
   // document. So the fraction lives in the scroll handler and the id is set
   // only when it actually differs — see `onMoved` below.
   const outline = usePdfOutline(handle);
+  // The side panel opens on Contents for a document with an outline, and on
+  // Annotations for one with none (docs/PDF.md §10a): a tab saying there is
+  // nothing to show is no place to land. The document's own answer comes only
+  // once it has loaded, which can be seconds, so until then the server's
+  // stored copy answers, and the panel opens on the right tab from its first
+  // paint. Where nothing is stored the panel waits on Contents. Derived, not
+  // set from an effect, so a reader who has picked a tab is never moved off
+  // it when the outline arrives.
+  const outlineFound = outline.status === "loading" ? hasOutline : outline.status === "ready";
+  const activePane = chosenPane ?? (outlineFound === false ? ANNOTATIONS_PANE : CONTENTS_PANE);
+  const activePaneRef = useRef(activePane);
+  useEffect(() => {
+    activePaneRef.current = activePane;
+  }, [activePane]);
   const [activeOutlineId, setActiveOutlineId] = useState<string | null>(null);
   const outlineNodesRef = useRef(outline.nodes);
   useEffect(() => {
@@ -503,16 +555,33 @@ export default function PdfAnnotationSurface({
 
     layerRedrawRef.current = layers.redraw;
 
-    const detachClicks = attachAnnoClicks(handle.container, (ids) => {
-      // Topmost wins. Overlapping annotations are normal (docs/PDF.md §7
-      // offers a disambiguation menu as the richer answer); scrolling the
-      // first into view in the panel is the useful minimum — opened first if
-      // it is collapsed, for this visit only (docs/ANNOTATIONS.md,
-      // "Collapsing a card").
-      revealThen([ids[0]], () => {
-        const card = document.querySelector<HTMLElement>(`[data-margin-note-id="${CSS.escape(ids[0])}"]`);
-        card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      });
+    const detachClicks = attachAnnoClicks(handle.container, (hits) => {
+      // The topmost note wins. Another reader's live selection is drawn over
+      // every note with an id of its own, and has no card (docs/PDF.md §7).
+      const id = hits.find((hit) => entriesRef.current.some((entry) => entry.root.id === hit));
+      if (id === undefined) return;
+      // Overlapping annotations are normal (docs/PDF.md §7 offers a
+      // disambiguation menu as the richer answer); scrolling the first into
+      // view in the panel is the useful minimum — opened first if it is
+      // collapsed, for this visit only (docs/ANNOTATIONS.md, "Collapsing a
+      // card").
+      //
+      // On the Annotations pane, which the panel need not be showing: it opens
+      // on Contents. A frame later when it wasn't, since a card in a pane that
+      // isn't displayed has no box to scroll to until the switch renders. The
+      // panel itself stays as it was, so a tap on a phone, where it is an
+      // overlay, doesn't cover the document.
+      const reveal = () =>
+        revealThen([id], () => {
+          const card = document.querySelector<HTMLElement>(`[data-margin-note-id="${CSS.escape(id)}"]`);
+          card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        });
+      if (activePaneRef.current === ANNOTATIONS_PANE) {
+        reveal();
+      } else {
+        setChosenPane(ANNOTATIONS_PANE);
+        requestAnimationFrame(reveal);
+      }
     });
 
     // The panel repositions — and the right-hand strip's thumb moves — on the
@@ -890,26 +959,39 @@ export default function PdfAnnotationSurface({
   // viewer says it's ready: the banner can't do this itself here (the doc
   // side's DOM-query retry has nothing to query — quads live in a
   // canvas-positioned layer), so the surface, which knows `ready`, owns it.
+  //
+  // Not where the viewer opened on the view its history entry held (a Back
+  // onto this page, or a reload: docs/PDF.md §10d). The reader is back where
+  // they left it, and the link's parts are still drawn.
   const linkJumpedRef = useRef(false);
   useEffect(() => {
     if (!ready || linkJumpedRef.current) return;
     const first = linkPartsRef.current[0];
     if (!first) return;
     linkJumpedRef.current = true;
+    if (handleRef.current?.history.restored()) return;
     jumpToTarget(first.target);
   }, [ready, jumpToTarget]);
 
   // docs/PDF_FRAGMENT_LINKS.md §6 — a fragment's jump, once per resolution:
   // on arrival, and again when a hashchange names new passages. PdfViewer has
   // already opened at the first `#sheet=`; this lands the first passage found
-  // the way any jump lands a passage. On arrival a followed ?sel= link keeps
-  // its own jump, and both are drawn.
+  // the way any jump lands a passage.
+  //
+  // Two resolutions draw their passages and make no jump. One is of an
+  // arrival or a hashchange on which the viewer's history put the view back
+  // (docs/PDF.md §10d): a reload, a Back onto this page, a Back or a Forward
+  // within it. The other is the arrival's on a page with a followed ?sel=
+  // link, which keeps its own jump. Which resolution is the arrival's is the
+  // hook's to say (`arrival`), and whether the view was put back is asked of
+  // the history as it stands, so a passage link followed after either is
+  // jumped to like any other.
   const fragmentJumpedRef = useRef(0);
   useEffect(() => {
     if (!ready || fragment.resolution === fragmentJumpedRef.current) return;
-    const firstResolution = fragmentJumpedRef.current === 0;
     fragmentJumpedRef.current = fragment.resolution;
-    if (firstResolution && linkPartsRef.current.length > 0) return;
+    if (handleRef.current?.history.restored()) return;
+    if (fragment.arrival && linkPartsRef.current.length > 0) return;
     const first = fragment.regions.find((region) => region.target !== null)?.target;
     if (first) jumpToTarget(first);
   }, [ready, fragment, jumpToTarget]);
@@ -1085,7 +1167,7 @@ export default function PdfAnnotationSurface({
           opensAt={opensAt}
           panes={panes}
           activePane={activePane}
-          onSelectPane={setActivePane}
+          onSelectPane={setChosenPane}
           panelOpen={panelOpen}
           onTogglePanel={() => setPanelOpen((open) => !open)}
           presenceRail={
@@ -1203,7 +1285,7 @@ export default function PdfAnnotationSurface({
                 // asked for is in the annotations pane, which is no help if the
                 // panel is closed or if they are looking at Metadata.
                 setPanelOpen(true);
-                setActivePane(ANNOTATIONS_PANE);
+                setChosenPane(ANNOTATIONS_PANE);
                 // Clearing the selection stops the highlight-under-highlight
                 // confusion once the composer opens with the same passage
                 // quoted in it.

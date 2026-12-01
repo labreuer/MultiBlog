@@ -48,11 +48,11 @@ import { storePageMap } from "@/lib/pdf-page-map-build";
 import { changeTagSlug, uniqueTagSlug } from "@/lib/tag-slug";
 import { targetFromColumns, targetToColumns, type AnchorTarget } from "@/lib/anchors";
 import { UploadError, deleteBytesIfUnreferenced, storagePathFor, storedByteSize, storeUploadStream } from "@/lib/file-storage";
-import { currentTextVersion, extractPdf } from "@/lib/pdf-extract";
+import { currentTextVersion, extractPdf, extractPdfMetadata } from "@/lib/pdf-extract";
 import { pdfMetadata } from "@/lib/pdf-metadata";
 import { parsePdfTarget, rectToQuad } from "@/lib/pdf-anchor";
 import { parsePageMap } from "@/lib/pdf-page-map";
-import { buildTestPdf, type TestOutlineItem, type TestPageLabelRange } from "../scripts/make-test-pdf";
+import { buildTestPdf, type TestLinkItem, type TestOutlineItem, type TestPageLabelRange } from "../scripts/make-test-pdf";
 import {
   contentExtensions,
   titleExtensions,
@@ -846,6 +846,8 @@ export async function createTestFile(opts: {
   pageLabels?: readonly TestPageLabelRange[];
   /** The pages (1-based) that draw a filled rectangle: one with no lines is a sheet with ink and no text. */
   inked?: readonly number[];
+  /** Links the generated PDF draws from a line of one page to a place in the document. */
+  links?: readonly TestLinkItem[];
 }): Promise<TestFile> {
   const { ownerEmail, title = uniqueTitle("file"), visibility = "PRIVATE" } = opts;
   assertSafe(ownerEmail);
@@ -858,7 +860,7 @@ export async function createTestFile(opts: {
     ["Page two begins here, well past the first screenful.", "Distinctive phrase: xylophone marmalade."],
   ];
 
-  const bytes = buildTestPdf(pageLines, { outline: opts.outline, pageLabels: opts.pageLabels, inked: opts.inked });
+  const bytes = buildTestPdf(pageLines, { outline: opts.outline, pageLabels: opts.pageLabels, inked: opts.inked, links: opts.links });
   // Hashed here as well as by the store, because the lock has to be taken
   // before the bytes are written and the store only reports the sha after.
   const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -873,6 +875,10 @@ export async function createTestFile(opts: {
     );
     if (stored.sha256 !== sha256) throw new Error(`Stored sha ${stored.sha256} differs from the computed ${sha256}.`);
     const parsed = await extractPdf(await readFile(storagePathFor(stored.sha256)));
+    // Labels and the outline are stored as the upload stores them
+    // (file-ingest.ts), so the page knows whether there is an outline before
+    // the viewer has loaded the document (docs/PDF.md §10a).
+    const metadata = await extractPdfMetadata(await readFile(storagePathFor(stored.sha256)));
 
     // The upload's own writer (createFileWithFirstVersion), so the file has
     // its version 1 as an uploaded one does: with an id of its own, which no
@@ -893,6 +899,7 @@ export async function createTestFile(opts: {
           sha256: stored.sha256,
           pageCount: parsed.pageCount,
           pages: { textVersion: parsed.textVersion, texts: parsed.pages },
+          metadata,
         },
       }),
     );

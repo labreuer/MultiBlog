@@ -5,6 +5,8 @@ import { PDFJS_VERSION, documentOptions, ensurePdfWorker, pdfjs, pdfjsViewer } f
 import { buildPageOffsets, type PageOffsets } from "@/lib/pdf-geometry";
 import { pageTotalLabel, sheetsNamed, usablePageLabels } from "@/lib/pdf-page-labels";
 import { pageFromHash, type PageName } from "@/lib/pdf-open-params";
+import { createViewerEventBus } from "./pdf-event-bus";
+import { createPdfHistory, type PdfHistory } from "./pdf-history";
 import { usePdfZoomGestures } from "./use-pdf-zoom-gestures";
 import { usePdfRefit } from "./use-pdf-refit";
 import "pdfjs-dist/web/pdf_viewer.css";
@@ -35,8 +37,19 @@ export type PdfViewerHandle = {
    *
    * Everything anchored still goes through `jumpDestinationY` instead: an
    * annotation's quads are ours, not a destination the document declared.
+   *
+   * Its `goToDestination` and `goToPage` leave a browser history entry
+   * (docs/PDF.md §10d); a scroll straight through `viewer` leaves none.
    */
   linkService: InstanceType<typeof pdfjsViewer.PDFLinkService>;
+  /**
+   * The link service's history (docs/PDF.md §10d). A jump an arrival or a
+   * `hashchange` would make asks its `restored()` first, and stands down
+   * where the view was put back: the viewer opened where its entry last had
+   * it (a reload, a Back from another page), or the `hashchange` is a Back
+   * or a Forward. The viewer's own opening at a `#sheet=` does the same.
+   */
+  history: PdfHistory;
   pdf: pdfjs.PDFDocumentProxy;
   offsets: PageOffsets;
   container: HTMLDivElement;
@@ -230,10 +243,16 @@ export default function PdfViewer({
     ensurePdfWorker();
 
     let cancelled = false;
-    const eventBus = new pdfjsViewer.EventBus();
+    // pdfjs's own bus, but for the focus a jump leaves pending (pdf-event-bus.ts).
+    const eventBus = createViewerEventBus(container);
     const linkService = new pdfjsViewer.PDFLinkService({ eventBus });
     const viewer = new pdfjsViewer.PDFViewer({ container, viewer: viewerElement, eventBus, linkService });
     linkService.setViewer(viewer);
+    // docs/PDF.md §10d. Ours rather than pdfjs's `PDFHistory`; pdf-history.ts
+    // says why. Before the document, since it measures the view from the
+    // first `updateviewarea`; it writes nothing until `open()`, below.
+    const history = createPdfHistory({ viewer, eventBus, fileUrl });
+    linkService.setHistory(history);
 
     // Coalesced to one rAF tick before anything reads it: docs/PDF.md §8 notes
     // Mozilla's own tracker recording over a thousand `updateviewarea` fires
@@ -299,19 +318,25 @@ export default function PdfViewer({
       // Settable only once the first page has been laid out; assigning earlier
       // is silently dropped and the viewer opens at some default.
       viewer.currentScaleValue = "page-width";
+      // An entry that holds a view opens there (docs/PDF.md §10d): the reader
+      // has come back to this page, or reloaded it, and where they left it
+      // comes before the sheet its address names. After the scale, for the
+      // reason below.
+      const reopened = history.open();
       // `#sheet=<n>` or `#p=<label>` (pdf-open-params.ts) — a search hit on a
       // page opens the document there (docs/FULLTEXT.md §7). After the scale,
       // since a page jump is a scroll position and the scale change would
       // move it, and after the labels have been read, since a `p=` needs them.
       // Only a page the surface reads on this version (`opensAt`): the sheet
       // another version's link names is a sheet of other bytes.
-      const namedPage = pageFromHash(window.location.hash);
+      const namedPage = reopened ? null : pageFromHash(window.location.hash);
       const askedSheet = namedPage && sheetToOpen(namedPage, opensAtRef.current, pending.ownPageLabels, pending.pdf.numPages);
       if (askedSheet) viewer.currentPageNumber = askedSheet;
-      handleRef.current = pending;
-      setPageLabels(pending.pageLabels);
+      const handle = pending;
+      handleRef.current = handle;
+      setPageLabels(handle.pageLabels);
       setStatus("ready");
-      onReadyRef.current?.(pending);
+      onReadyRef.current?.(handle);
     };
 
     const onPagesInit = () => {
@@ -321,8 +346,12 @@ export default function PdfViewer({
     eventBus.on("pagesinit", onPagesInit);
 
     // The same parameter arriving after load: following a second page link
-    // into a document already open changes only the fragment.
+    // into a document already open changes only the fragment. Not on a Back
+    // or a Forward to an entry that holds a view, which the history has
+    // already put back where the reader left it (docs/PDF.md §10d). It hears
+    // of the step first: its listeners are added before this one.
     const onHashChange = () => {
+      if (history.restored()) return;
       const named = pageFromHash(window.location.hash);
       const handle = handleRef.current;
       const sheet = named && handle && sheetToOpen(named, opensAtRef.current, handle.ownPageLabels, handle.pdf.numPages);
@@ -372,6 +401,7 @@ export default function PdfViewer({
           viewer,
           eventBus,
           linkService,
+          history,
           pdf,
           offsets: buildPageOffsets(heights),
           container,
@@ -395,6 +425,8 @@ export default function PdfViewer({
       eventBus.off("scalechanging", onScaleChanging);
       eventBus.off("pagesinit", onPagesInit);
       window.removeEventListener("hashchange", onHashChange);
+      history.destroy();
+      linkService.setHistory(null);
       handleRef.current = null;
       // Order matters: drop the viewer's reference to the document before
       // destroying the loading task, or pdfjs renders into a document it no
@@ -419,11 +451,16 @@ export default function PdfViewer({
   // shape: a rotation, a window drag, the side panel opening.
   usePdfRefit(handleRef, status === "ready");
 
-  const goToPage = useCallback((next: number) => {
+  /**
+   * ‹ and ›: a step, like a scroll, so straight to the viewer and **no history
+   * entry** — one per click would bury every other entry under them, which is
+   * why pdfjs's own viewer and the browsers' leave them out too
+   * (docs/PDF.md §10d).
+   */
+  const stepPage = useCallback((next: number) => {
     const handle = handleRef.current;
     if (!handle) return;
-    const clamped = Math.max(1, Math.min(handle.pdf.numPages, Math.floor(next)));
-    handle.viewer.currentPageNumber = clamped;
+    handle.viewer.currentPageNumber = Math.max(1, Math.min(handle.pdf.numPages, next));
   }, []);
 
   /**
@@ -439,20 +476,21 @@ export default function PdfViewer({
    * A label that names no page and text that isn't a number both leave the
    * viewer where it is; the box is then put back to the current page by the
    * next `updateviewarea`, which is the same thing that would happen anyway.
+   *
+   * **Through the link service**, whose `goToPage` leaves a history entry
+   * (docs/PDF.md §10d) — except for the page the reader is already on, since
+   * the box submits on every blur.
    */
   const submitPage = useCallback(
     (draft: string) => {
       const handle = handleRef.current;
       if (!handle) return;
       const byLabel = handle.viewer.pageLabelToPageNumber(draft.trim());
-      if (byLabel !== null) {
-        handle.viewer.currentPageNumber = byLabel;
-        return;
-      }
       const typed = Number(draft);
-      goToPage(Number.isFinite(typed) && typed > 0 ? typed : pageNumber);
+      const sheet = byLabel ?? (Number.isFinite(typed) && typed > 0 ? Math.max(1, Math.min(handle.pdf.numPages, Math.floor(typed))) : pageNumber);
+      handle.linkService.goToPage(sheet);
     },
-    [goToPage, pageNumber],
+    [pageNumber],
   );
 
   const applyZoom = useCallback((value: string) => {
@@ -503,7 +541,7 @@ export default function PdfViewer({
             lever is the toolbar's single `gap`, which also sets the distance
             between the *clusters*, and closing one up closes up the other. */}
         <div className={styles.pageGroup}>
-          <button type="button" onClick={() => goToPage(pageNumber - 1)} disabled={pageNumber <= 1} aria-label="Previous page">
+          <button type="button" onClick={() => stepPage(pageNumber - 1)} disabled={pageNumber <= 1} aria-label="Previous page">
             ‹
           </button>
           <label>
@@ -567,7 +605,7 @@ export default function PdfViewer({
             of {pageCount ? pageTotalLabel(pageLabels, pageCount) : "…"}
           </span>
 
-          <button type="button" onClick={() => goToPage(pageNumber + 1)} disabled={pageCount > 0 && pageNumber >= pageCount} aria-label="Next page">
+          <button type="button" onClick={() => stepPage(pageNumber + 1)} disabled={pageCount > 0 && pageNumber >= pageCount} aria-label="Next page">
             ›
           </button>
         </div>
