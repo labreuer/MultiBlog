@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect, signIn, gotoOk } from "./fixtures";
-import { ADMIN_EMAIL, createTestFile, deleteTestFile, type TestFile } from "./db";
+import { ADMIN_EMAIL, createTestAnnotation, createTestFile, deleteTestFile, type TestFile } from "./db";
 import type { TestLinkItem, TestOutlineItem } from "../scripts/make-test-pdf";
 
 // docs/PDF.md §10d — the browser history /pdf/[slug]'s viewer keeps. A link
@@ -230,6 +230,33 @@ test.describe("pdf viewer history", () => {
     await page.goBack();
     await expect(pageBox(page)).toHaveValue("1");
     expect(await stillTheSameDocument(page)).toBe(true);
+  });
+
+  test("a link under a note's highlight is followed, and the side panel stays on its tab", async ({ page }) => {
+    const noted = await createTestFile({ ownerEmail: ADMIN_EMAIL, visibility: "SHARED", pages: PAGES, links: LINKS, outline: OUTLINE });
+    try {
+      // Over the link's own rectangle on sheet 1 (make-test-pdf.ts: line 1's
+      // baseline is 720 - 22, the rect from 4 below it to 14 above).
+      const { id } = await createTestAnnotation({
+        fileId: noted.id,
+        authorEmail: ADMIN_EMAIL,
+        bodyText: "A note over the link.",
+        pdfRect: { sheet: 1, rect: [72, 694, 472, 712] },
+      });
+      await gotoOk(page, `/pdf/${noted.slug}`);
+      await waitForViewer(page);
+      const contentsTab = page.getByRole("tab", { name: "Contents" });
+      await expect(contentsTab).toHaveAttribute("aria-selected", "true");
+      await expect(page.locator(`[data-anno-id="${id}"]`).first()).toBeAttached();
+
+      // The click is the link's: the view goes, and the note's card is not
+      // asked for, which would turn the panel to Annotations.
+      await documentLink(page, 1).click();
+      await expect(pageBox(page)).toHaveValue("6");
+      await expect(contentsTab).toHaveAttribute("aria-selected", "true");
+    } finally {
+      await deleteTestFile(noted.id);
+    }
   });
 
   test("Back from the viewer's first entry leaves the PDF as it always did", async ({ page }) => {

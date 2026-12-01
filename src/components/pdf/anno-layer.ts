@@ -224,6 +224,8 @@ function appendRects(
  * a click), so that would never find one. The click lands on the page beneath
  * — on its text layer — and that page's rects are the only ones measured.
  *
+ * A click on a link the document draws is the link's, and hits nothing.
+ *
  * The drag guard is the load-bearing part. Without it, every text selection
  * that *starts* on a highlight also fires a click when the mouse comes up, so
  * trying to select a quoted passage would instead open the annotation quoting
@@ -251,7 +253,12 @@ export function attachAnnoClicks(
   };
   const onClick = (event: MouseEvent) => {
     if (dragged) return;
-    const page = event.target instanceof Element ? event.target.closest(".page") : null;
+    const target = event.target instanceof Element ? event.target : null;
+    // A link the document draws over a highlighted passage has taken the
+    // click: pdfjs follows one of its own from the `<a>`'s handler and cancels
+    // the event, and the browser follows one that leaves the document.
+    if (event.defaultPrevented || target?.closest("a")) return;
+    const page = target?.closest(".page");
     if (!page) return;
     // Reversed, so topmost first: the rects are absolutely positioned
     // siblings at one z-index, so a later one paints over an earlier one.

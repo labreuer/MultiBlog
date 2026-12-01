@@ -484,6 +484,7 @@ thousands of rects.
 ```ts
 container.addEventListener('click', (e) => {
   if (dragDistanceExceeded) return;        // don't fire when the user was selecting text
+  if (e.defaultPrevented || e.target.closest('a')) return;  // a link the document draws took the click
   const page = e.target.closest('.page');  // the click lands on the text layer, inside the page
   if (!page) return;
   const hits = [...page.querySelectorAll('[data-anno-id]')]
@@ -508,6 +509,13 @@ the measurement finds every one of them, topmost first.
 with ids of their own (`remote-<clientId>`), over every note. The surface takes the topmost
 id that is a note's, so a click on a passage another reader has selected still shows the
 note beneath it (`PdfAnnotationSurface`). Link regions carry no id and are never hit.
+
+**A link the document draws keeps its click.** pdfjs's link layer sits above the text layer,
+so a link over a highlighted passage is the click's target, and the reader meant the link.
+pdfjs follows one of its own from the `<a>`'s `onclick`, which returns false, so the event
+reaches the container already cancelled; one that leaves the document is the browser's to
+follow and is not. The hit test stands down for both, or the jump would also turn the side
+panel to the note.
 
 ---
 
