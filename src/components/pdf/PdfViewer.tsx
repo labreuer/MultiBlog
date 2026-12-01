@@ -5,6 +5,7 @@ import { PDFJS_VERSION, documentOptions, ensurePdfWorker, pdfjs, pdfjsViewer } f
 import { buildPageOffsets, type PageOffsets } from "@/lib/pdf-geometry";
 import { pageTotalLabel, sheetsNamed, usablePageLabels } from "@/lib/pdf-page-labels";
 import { pageFromHash, type PageName } from "@/lib/pdf-open-params";
+import { createViewerEventBus } from "./pdf-event-bus";
 import { createPdfHistory, type PdfHistory } from "./pdf-history";
 import { usePdfZoomGestures } from "./use-pdf-zoom-gestures";
 import { usePdfRefit } from "./use-pdf-refit";
@@ -236,7 +237,8 @@ export default function PdfViewer({
     ensurePdfWorker();
 
     let cancelled = false;
-    const eventBus = new pdfjsViewer.EventBus();
+    // pdfjs's own bus, but for the focus a jump leaves pending (pdf-event-bus.ts).
+    const eventBus = createViewerEventBus(container);
     const linkService = new pdfjsViewer.PDFLinkService({ eventBus });
     const viewer = new pdfjsViewer.PDFViewer({ container, viewer: viewerElement, eventBus, linkService });
     linkService.setViewer(viewer);

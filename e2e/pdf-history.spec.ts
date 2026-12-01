@@ -55,6 +55,14 @@ async function scrollBy(page: Page, delta: number) {
   }, delta);
 }
 
+/**
+ * What the current history entry holds of the view (`history.state.pdfView`,
+ * pdf-history.ts), or null where it holds none.
+ */
+function entryView(page: Page): Promise<{ index: number; page?: number; top?: number } | null> {
+  return page.evaluate(() => (history.state as { pdfView?: { index: number; page?: number; top?: number } } | null)?.pdfView ?? null);
+}
+
 /** A link the document draws on a sheet: pdfjs's own `<a>` in its annotation layer. */
 const documentLink = (page: Page, sheet: number) =>
   page.locator(`.page[data-page-number="${sheet}"] .annotationLayer .linkAnnotation a`).first();
@@ -200,6 +208,40 @@ test.describe("pdf viewer history", () => {
 
     await page.goBack();
     await expect(pageBox(page)).toHaveValue("1");
+  });
+
+  test("a jump's page, drawn after the reader has gone on, doesn't pull the view back to it", async ({ page }) => {
+    // pdfjs focuses a destination's text layer when that layer is next drawn
+    // (pdf-event-bus.ts), and a browser scrolls what is focused into view. So:
+    // away again in the frame the jump scrolls in, before the page it went to
+    // is drawn, and then near enough to that page for pdfjs to draw it.
+    await openContents(page);
+    await page.evaluate(() => {
+      const container = document.querySelector<HTMLElement>("[data-pdf-container]")!;
+      container.addEventListener("scroll", () => (container.scrollTop = 0), { once: true });
+    });
+    await page.getByRole("treeitem", { name: "Middle" }).click();
+    await expect.poll(async () => (await entryView(page))?.index).toBe(1);
+
+    const drawn = page.locator('.page[data-page-number="5"] .textLayer .endOfContent');
+    /** How far the view's top is from a sheet's, in pixels: read in one step, where the page box lags a scroll by a frame. */
+    const offFrom = (sheet: number) =>
+      page.evaluate((n) => {
+        const container = document.querySelector<HTMLElement>("[data-pdf-container]")!;
+        const sheetTop = document.querySelector<HTMLElement>(`.page[data-page-number="${n}"]`)!.offsetTop;
+        return Math.abs(container.scrollTop - sheetTop);
+      }, sheet);
+
+    // Drawn already, out of view: the view is still at the top.
+    if ((await drawn.count()) > 0) expect(await offFrom(1)).toBeLessThan(40);
+
+    // The sheet before it, which fills the view: pdfjs draws the next one ahead.
+    await pageBox(page).fill("4");
+    await pageBox(page).press("Enter");
+    await expect(pageBox(page)).toHaveValue("4");
+    await drawn.waitFor({ state: "attached" });
+    expect(await offFrom(4)).toBeLessThan(40);
+    expect(await page.evaluate(() => document.activeElement?.classList.contains("textLayer") ?? false)).toBe(false);
   });
 
   test("a fragment followed in the page keeps Back and Forward working, and never reloads the page", async ({ page }) => {

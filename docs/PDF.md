@@ -680,6 +680,19 @@ Each of these fails in a way that does not look like its cause. Re-check them on
 - **`PDFDocumentProxy.destroy()` is gone in 6.x.** It has `cleanup()`, which drops cached
   fonts and leaves the worker alive. Destroy the *loading task* instead.
   `convertToViewportRectangle` is gone in 6.x too (§5).
+- **`PDFLinkService.goToDestination` leaves a focus pending, and a focus scrolls.** After it
+  scrolls, it adds a listener that focuses the destination page's text layer when that
+  layer is next drawn. That is at once for a page on screen. For a page already drawn when
+  the jump was made, it is whenever pdfjs next draws it: after a change of scale, or when
+  the reader comes back near it. A browser scrolls a focused element into view, so a reader
+  who has gone on from the jump (a Back, a fragment, a scroll) is pulled to the middle of
+  the page it went to, which reads like a history or a scroll bug of ours. The viewer's
+  event bus hands that one listener a layer whose focus doesn't scroll, and that focuses
+  nothing while its page is out of view (`src/components/pdf/pdf-event-bus.ts`). It tells
+  the listener by the mark pdfjs puts on its own, and `goToDestination` is the only
+  listener of pdfjs's for `textlayerrendered` in this version: a second one would be
+  handed the same stand-in. `e2e/pdf-history.spec.ts` leaves a jump before its page is
+  drawn and then comes near it.
 - **There are FOUR runtime asset directories, not two**, all fetched by URLs pdfjs builds by
   concatenation, so no bundler can see them: `standard_fonts/`, `cmaps/`, **`wasm/`** (the
   JBIG2 and JPEG 2000 decoders) and `iccs/`. Copy all four into `public/` from a `prebuild`/
