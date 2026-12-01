@@ -365,6 +365,39 @@ the same page in at that card. Either make each a plain `<a>`, or look for the f
 before the next Next bump and drop the workarounds. `e2e/pdf-version-upload.spec.ts` asserts
 exact addresses (`expectAddress`), which is what shows a fragment written twice.
 
+## The PDF viewer's history: what it leans on in Next, and what it leaves (docs/PDF.md §10d)
+
+**Status:** built. The first item is a standing check, the second one look in a browser,
+and the rest are noted so they are not taken for oversights.
+
+- **Before any Next bump, read §10d's list of what is taken from Next's source again**
+  (`app-router.js`'s `onPopState`, its patched `pushState` and `replaceState`, and
+  `HistoryUpdater`; `restore-reducer.js`), then run `e2e/pdf-history.spec.ts`. None of it is
+  an API. The costly failure is silent in everyday use: if Next's reload test comes to read
+  something other than `__NA`, a Back onto an entry the viewer wrote reloads the page, and
+  so does one onto an entry a fragment navigation made.
+- **A refresh on a fragment-made entry is read from source and has not been seen in a
+  browser.** `HistoryUpdater` rewrites the current entry with the URL the router knows, and
+  the router has not heard of a fragment followed by a plain link, so a `router.refresh()`
+  there (posting a note, tagging) should take the fragment off the address. That would be
+  Next's behaviour on any page, a doc's card links included. On a PDF it also costs the
+  entry its index. Worth one look in a browser: follow a note's permalink, post a reply,
+  and read the address.
+- **Not covered, by decision or for want of a case** (§10d, "Not covered"): a link pdfjs
+  draws opened in a new tab lands on the first sheet, since its `href` is no fragment of
+  ours; a refresh that never reaches the surface's props leaves the entry without its view
+  until the view next moves; and an entry the browser made before the viewer was listening
+  gets an index one too high.
+- **The focus pdfjs leaves pending after a jump still lands on its page's text layer, late,
+  while that page is in view** (docs/PDF.md §10's traps): a jump to a page already drawn,
+  then a change of zoom, moves the keyboard's focus off the zoom control, without
+  scrolling. Read from pdfjs's source and not tried. Dropping a focus that old would need
+  the listener's age, which pdfjs keeps to itself.
+- **Tests that would be worth having:** a `hashchange` that is a restored step standing
+  the viewer's and the surface's jumps down, a document's GoBack and GoForward actions, a
+  restore at a zoom changed since the entry was written, and a fragment followed before
+  the viewer has opened. Most Back assertions in the spec check the page number alone.
+
 ## An upload refused before its body is read resets the connection (docs/PDF.md §2a)
 
 **Status:** low priority. `POST /api/files/upload` answers 401 and 403 without reading the

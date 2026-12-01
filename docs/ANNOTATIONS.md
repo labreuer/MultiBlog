@@ -65,6 +65,8 @@ The row carries:
   (PRIVATE / SHARED, a Save button) and offers no "notify" option, and the reader's own
   drafts are listed under it (`OwnDraftsList`, fed by `loadPdfAnnotationEntries` alongside
   the entries); the panel has no sort control, since above the breakpoint it *is* the rail.
+  The panel opens on its Contents tab for a PDF with an outline, so the rail is not on
+  screen on arrival there (docs/PDF.md §10a).
 - **`/annotations`**, the admin browse table: Doc / File, Author, Body, Quote, Status,
   Created, Edited, Deleted, Raised at; gated `canManageDocs`, scoped to the containers the
   viewer may *read*, and excluding `DRAFT` outright. Doc / File links to the row's own card,

@@ -236,6 +236,11 @@ The pane's "Rail" mode holds only the cards whose passages are on screen, level 
 "All" lists everything in page order. Out of the rail means `display: none`, never unmounted,
 because a card can hold an open reply composer.
 
+**The rail is on screen only while the side panel shows its Annotations tab.** The panel
+opens on Contents for a PDF with an outline, so such a document arrives with no cards beside
+it until the reader picks Annotations, or does one of the four things that pick it for them
+(docs/PDF.md §10a). A PDF with no outline opens on Annotations, with its rail.
+
 ## Collapsed cards
 
 An annotation card can be collapsed to its meta line and one line of body, remembered per
