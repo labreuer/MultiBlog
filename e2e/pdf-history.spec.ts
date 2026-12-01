@@ -419,6 +419,49 @@ test.describe("pdf viewer history", () => {
     await expect.poll(() => scrollTop(page)).not.toBeCloseTo(left, -1);
   });
 
+  test("a passage link followed after a reload is jumped to", async ({ page }) => {
+    // A passage at the foot of a sheet, so the view that shows it is told
+    // apart from the top of its sheet, where the viewer's own jump for a
+    // fragment's `sheet=` leaves the view.
+    const foot = "The passage at the foot of sheet three.";
+    const filler = Array.from({ length: 28 }, (_, i) => `Filler line ${i + 1} of sheet three.`);
+    const long = await createTestFile({
+      ownerEmail: ADMIN_EMAIL,
+      visibility: "SHARED",
+      pages: [["Sheet one."], ["Sheet two."], [...filler, foot], ["Sheet four."]],
+    });
+    try {
+      await gotoOk(page, `/pdf/${long.slug}`);
+      await waitForViewer(page);
+      // The entry holds a view once the view has rested, and the reload opens on it.
+      await scrollAndSettle(page, 40);
+      await page.reload();
+      await waitForViewer(page);
+      await markDocument(page);
+
+      // As a passage link in a note's body or in the banner is followed: a
+      // fragment navigation. It is no part of the arrival, whose jumps stood
+      // down for the view the entry held.
+      await page.evaluate(() => {
+        window.location.hash = "sheet=3&text=at+the+foot+of+sheet+three";
+      });
+      const region = page.locator('.pdfViewer .page[data-page-number="3"] .annoRectLink');
+      await expect(region).toHaveCount(1, { timeout: 20_000 });
+      await expect
+        .poll(() =>
+          region.evaluate((element) => {
+            const box = element.getBoundingClientRect();
+            const view = document.querySelector<HTMLElement>("[data-pdf-container]")!.getBoundingClientRect();
+            return box.top >= view.top && box.bottom <= view.bottom;
+          }),
+        )
+        .toBe(true);
+      expect(await stillTheSameDocument(page)).toBe(true);
+    } finally {
+      await deleteTestFile(long.id);
+    }
+  });
+
   test("a refresh costs the entry its view, which is written back without a scroll", async ({ page }) => {
     await openContents(page);
     await page.getByRole("treeitem", { name: "Middle" }).click();

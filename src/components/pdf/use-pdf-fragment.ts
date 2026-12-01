@@ -74,12 +74,19 @@ export type PdfFragment = {
   page: { page: PageName; reading: PageReading } | null;
   /** Bumps on every resolution, so the surface can jump once per fragment rather than once per render. */
   resolution: number;
+  /**
+   * Whether this resolution is of the fragment the viewer opened with, and
+   * not of one a `hashchange` brought. Not the same as the first resolution:
+   * a page opened with no passage in its address publishes none until a
+   * link to one is followed in it.
+   */
+  arrival: boolean;
 };
 
 type PageText = { items: QuadSourceItem[]; normalised: NormalisedPage };
 
 export function usePdfFragment(handle: PdfViewerHandle | null, fileId: string, fileVersionId: string, link: FragmentLinkContext): PdfFragment {
-  const [state, setState] = useState<PdfFragment>({ regions: [], page: null, resolution: 0 });
+  const [state, setState] = useState<PdfFragment>({ regions: [], page: null, resolution: 0, arrival: true });
 
   useEffect(() => {
     if (!handle) return;
@@ -91,7 +98,7 @@ export function usePdfFragment(handle: PdfViewerHandle | null, fileId: string, f
     // the older run drops its result rather than publishing over the newer.
     let generation = 0;
 
-    const resolve = async () => {
+    const resolve = async (change?: HashChangeEvent) => {
       const run = ++generation;
       const passages = parseFragmentPassages(window.location.hash);
       const regions = await Promise.all(
@@ -152,7 +159,7 @@ export function usePdfFragment(handle: PdfViewerHandle | null, fileId: string, f
       setState((previous) =>
         regions.length === 0 && previous.regions.length === 0 && page === null && previous.page === null
           ? previous
-          : { regions, page, resolution: previous.resolution + 1 },
+          : { regions, page, resolution: previous.resolution + 1, arrival: change === undefined },
       );
     };
 

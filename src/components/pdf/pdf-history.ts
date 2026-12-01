@@ -98,12 +98,15 @@ export type PdfHistory = {
    */
   keep(): void;
   /**
-   * Whether the page last came onto an entry by a Back or a Forward that this
-   * history answered by putting the view back. The viewer's own fragment
-   * jumps ask on a `hashchange`, and stand down for one that is such a step.
-   * Known as the step happens, so a jump that waits on something (a
-   * passage's text) gets the answer of the step it is for, whatever the entry
-   * has been told since.
+   * Whether the last arrival on an entry was one this history answered by
+   * putting a view back: `open()` on an entry that held one, or a Back or a
+   * Forward since. A fragment followed in the page is an arrival too, and
+   * answers false; an entry this history pushes is not one, and leaves the
+   * answer as it was. So the answer is the last arrival's, never the
+   * mount's. The jumps an arrival or a `hashchange` makes ask, and stand
+   * down where it is true. Known as the arrival happens, so a jump that
+   * waits on something (a passage's text) gets the answer of the arrival it
+   * is for, whatever the entry has been told since.
    */
   restored(): boolean;
   destroy(): void;
@@ -381,6 +384,7 @@ export function createPdfHistory({
     open: () => {
       opened = true;
       const view = current();
+      restoredHere = placed(view);
       if (!placed(view)) return false;
       restore(view);
       // So pdfjs knows where the view is before the scroll event tells it: a

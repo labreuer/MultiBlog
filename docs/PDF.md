@@ -1443,19 +1443,23 @@ a jump from it leaves an entry, and Back and Forward onto it put its view back.
 comes.** An entry keeps the fragment the page had when it was written, so Back across a
 fragment entry changes the fragment as well. The viewer's own sheet jump and the surface's
 passage jump both ask `history.restored()` and stand down. The passages are still drawn.
-The answer is set as the step happens, not read from the entry afterwards: a passage's
-jump waits on its text, and by then an entry a fragment navigation made has been told its
-view.
+The answer is set as the page arrives on the entry, not read from the entry afterwards: a
+passage's jump waits on its text, and by then an entry a fragment navigation made has been
+told its view.
 
 **An entry that holds a view opens there.** Coming back to the PDF from another page
 remounts the viewer, and so does a reload; the entry still holds the view in both, since
 Next keeps an entry's state through a history step and through its first render. So once
 the pages are laid out the viewer asks the history first (`open()`), and an entry with a
 view is opened at it. A fresh arrival's entry holds none, and opens as its address says.
-Three jumps an arrival makes stand down for an entry opened this way (`reopened` on the
-viewer's handle): the viewer's own opening at a `#sheet=` or `#p=`, the jump to a fragment's
-first passage, and the jump to a followed `?sel=` link's first part. The passages and the
-parts are still drawn.
+Three jumps an arrival makes stand down for an entry opened this way: the viewer's own
+opening at a `#sheet=` or `#p=`, the jump to a fragment's first passage, and the jump to a
+followed `?sel=` link's first part. The passages and the parts are still drawn. The last
+two ask `history.restored()`, which `open()` answers as a Back does, and which the next
+arrival on an entry answers anew. So a passage link followed in the page after a reload is
+jumped to like any other: what stands down is the arrival's own jump, told by the hook
+that resolves the fragment (`arrival`, `use-pdf-fragment.ts`), not the first jump the
+mounted viewer happens to make.
 
 - **No view is written before `open()`.** While a document loads, pdfjs reports the view
   as the top of the first sheet. Written to the entry, that would replace the position the

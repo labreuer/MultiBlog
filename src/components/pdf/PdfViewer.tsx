@@ -42,15 +42,14 @@ export type PdfViewerHandle = {
    * (docs/PDF.md §10d); a scroll straight through `viewer` leaves none.
    */
   linkService: InstanceType<typeof pdfjsViewer.PDFLinkService>;
-  /** The link service's history, for a fragment jump to ask whether a `hashchange` is a Back it has restored. */
-  history: PdfHistory;
   /**
-   * Whether the viewer opened where the history entry it is on last had the
-   * view: a Back or a Forward onto this page from another, or a reload
-   * (docs/PDF.md §10d). The jumps an arrival makes stand down for it, as the
-   * viewer's own opening at a `#sheet=` has.
+   * The link service's history (docs/PDF.md §10d). A jump an arrival or a
+   * `hashchange` would make asks its `restored()` first, and stands down
+   * where the view was put back: the viewer opened where its entry last had
+   * it (a reload, a Back from another page), or the `hashchange` is a Back
+   * or a Forward. The viewer's own opening at a `#sheet=` does the same.
    */
-  reopened: boolean;
+  history: PdfHistory;
   pdf: pdfjs.PDFDocumentProxy;
   offsets: PageOffsets;
   container: HTMLDivElement;
@@ -302,7 +301,7 @@ export default function PdfViewer({
     // to arrive completes: `pagesinit` for the layout, the dimension table for
     // the geometry every rail is computed against.
     let pagesReady = false;
-    let pending: Omit<PdfViewerHandle, "reopened"> | null = null;
+    let pending: PdfViewerHandle | null = null;
 
     const completeReady = () => {
       if (!pagesReady || !pending || cancelled) return;
@@ -333,7 +332,7 @@ export default function PdfViewer({
       const namedPage = reopened ? null : pageFromHash(window.location.hash);
       const askedSheet = namedPage && sheetToOpen(namedPage, opensAtRef.current, pending.ownPageLabels, pending.pdf.numPages);
       if (askedSheet) viewer.currentPageNumber = askedSheet;
-      const handle: PdfViewerHandle = { ...pending, reopened };
+      const handle = pending;
       handleRef.current = handle;
       setPageLabels(handle.pageLabels);
       setStatus("ready");

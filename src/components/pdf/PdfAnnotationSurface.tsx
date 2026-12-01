@@ -969,25 +969,29 @@ export default function PdfAnnotationSurface({
     const first = linkPartsRef.current[0];
     if (!first) return;
     linkJumpedRef.current = true;
-    if (handleRef.current?.reopened) return;
+    if (handleRef.current?.history.restored()) return;
     jumpToTarget(first.target);
   }, [ready, jumpToTarget]);
 
   // docs/PDF_FRAGMENT_LINKS.md §6 — a fragment's jump, once per resolution:
   // on arrival, and again when a hashchange names new passages. PdfViewer has
   // already opened at the first `#sheet=`; this lands the first passage found
-  // the way any jump lands a passage. On arrival a followed ?sel= link keeps
-  // its own jump, and both are drawn. A hashchange that is a Back or a Forward
-  // to an entry holding a view draws its passages and leaves the view where
-  // the viewer's history put it back (docs/PDF.md §10d), and so does an
-  // arrival the viewer opened on such an entry's view.
+  // the way any jump lands a passage.
+  //
+  // Two resolutions draw their passages and make no jump. One is of an
+  // arrival or a hashchange on which the viewer's history put the view back
+  // (docs/PDF.md §10d): a reload, a Back onto this page, a Back or a Forward
+  // within it. The other is the arrival's on a page with a followed ?sel=
+  // link, which keeps its own jump. Which resolution is the arrival's is the
+  // hook's to say (`arrival`), and whether the view was put back is asked of
+  // the history as it stands, so a passage link followed after either is
+  // jumped to like any other.
   const fragmentJumpedRef = useRef(0);
   useEffect(() => {
     if (!ready || fragment.resolution === fragmentJumpedRef.current) return;
-    const firstResolution = fragmentJumpedRef.current === 0;
     fragmentJumpedRef.current = fragment.resolution;
-    if (firstResolution && (linkPartsRef.current.length > 0 || handleRef.current?.reopened)) return;
-    if (!firstResolution && handleRef.current?.history.restored()) return;
+    if (handleRef.current?.history.restored()) return;
+    if (fragment.arrival && linkPartsRef.current.length > 0) return;
     const first = fragment.regions.find((region) => region.target !== null)?.target;
     if (first) jumpToTarget(first);
   }, [ready, fragment, jumpToTarget]);
