@@ -118,6 +118,32 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/**
+ * Whether an entry's state is one a view may be written to, or pushed from:
+ * Next's own, by the field its reload test reads (the header). A state
+ * without it is not written to, so nothing here can make the entry Next
+ * reloads on.
+ */
+function isNexts(state: unknown): state is Record<string, unknown> {
+  return isObject(state) && Boolean(state.__NA);
+}
+
+/**
+ * One history call, which a browser may refuse: Safari throws past its limit
+ * (`SETTLE_MS`). pdfjs calls this history before it scrolls, so a throw here
+ * would cost the reader the jump. Refused, the call costs the entry alone,
+ * and the caller goes on as if there were no history. Answers whether the
+ * entry was written.
+ */
+function write(how: "pushState" | "replaceState", state: Record<string, unknown>): boolean {
+  try {
+    window.history[how](state, "");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createPdfHistory({
   viewer,
   eventBus,
@@ -203,14 +229,13 @@ export function createPdfHistory({
     if (!opened) return;
     const state = window.history.state;
     // Mid-navigation the address is already the next page's, and its entry is not ours to write.
-    if (!isObject(state) || here() !== address) return;
+    if (!isNexts(state) || here() !== address) return;
     see(state);
     const was = current();
     const at = latest ? { page: latest.pageNumber, left: latest.left, top: latest.top } : { page: viewer.currentPageNumber };
     const view: PdfView = { key, index: was?.index ?? 0, dest: was?.dest ?? null, ...at };
     if (was?.landed) view.landed = was.landed;
-    window.history.replaceState({ ...state, [FIELD]: view }, "");
-    hold(view);
+    if (write("replaceState", { ...state, [FIELD]: view })) hold(view);
   };
 
   /**
@@ -240,7 +265,7 @@ export function createPdfHistory({
   const pushView = (page: number, dest: unknown[] | null) => {
     if (!opened) return;
     const state = window.history.state;
-    if (!isObject(state) || here() !== address) return;
+    if (!isNexts(state) || here() !== address) return;
     const was = current();
     // The same jump again, before the view has moved from where the last one
     // left it, adds nothing for Back to undo. Asked of where the jump landed
@@ -249,11 +274,12 @@ export function createPdfHistory({
     if (was?.dest && dest && JSON.stringify(was.dest) === JSON.stringify(dest)) {
       if (!was.landed || (latest !== null && sameLocation(was.landed, latest))) return;
     }
-    record();
+    // The entry being left holds its view already: the link service calls
+    // `pushCurrentPosition` before either push, in the same task.
     const index = (was?.index ?? 0) + 1;
-    maxIndex = index;
     const view: PdfView = { key, index, page, dest };
-    window.history.pushState({ [FIELD]: view }, "");
+    if (!write("pushState", { [FIELD]: view })) return;
+    maxIndex = index;
     hold(view);
     if (dest) measureLanding(index);
   };
@@ -298,9 +324,9 @@ export function createPdfHistory({
   const adopt = (from: PdfView | null) => {
     if (window.history.state !== null || here() !== address || !nextFields?.__NA) return;
     const entry: PdfView = { key, index: (from?.index ?? 0) + 1 };
+    if (!write("replaceState", { ...nextFields, [FIELD]: entry })) return;
     // A navigation, not a history step, so nothing lies ahead of it.
     maxIndex = entry.index;
-    window.history.replaceState({ ...nextFields, [FIELD]: entry }, "");
     hold(entry);
     cancelSettle();
     if (opened) settle = setTimeout(record, SETTLE_MS);

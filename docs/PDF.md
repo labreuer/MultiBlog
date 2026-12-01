@@ -1395,9 +1395,20 @@ field, `history.state.pdfView`, beside Next's own:
 A view is put back with an `XYZ` destination with a null zoom and `allowNegativeOffset`.
 That is the destination `PDFViewer` builds for itself to keep its place across a change of
 scale, so the point comes back at whatever zoom the reader now has. pdfjs's own history
-restores a position with the zoom it had. The entry is told where the view is
-three times: as a jump lands on it, when the reader leaves it by a jump, and a second after
-the view stops moving. The last is how Forward returns to where the reader scrolled to.
+restores a position with the zoom it had. The entry is told where the view is three
+times: as a jump lands on it, when the reader leaves it by a jump, and a second after the
+view stops moving. The last is how Forward returns to where the reader scrolled to.
+
+**A history call the browser refuses costs the entry, not the jump.** Safari throws past
+about a hundred history calls in thirty seconds (`src/lib/scrub-url.ts`), and pdfjs calls
+the history before it scrolls, so a throw there would leave the reader where they were. A
+jump makes three calls (the entry left is told its view, the new one is pushed, and it is
+told where the jump landed), each caught on its own: the view still moves, and the entry
+that wasn't written is simply not there to come back to. The debounce on the settled view
+is for the same limit. A view is also written only to an entry whose state holds Next's
+`__NA`, and pushed only from one, so the history writes nothing Next would reload on
+(below).
+
 Writing no URL is what keeps the history out of everything else that reads the fragment:
 
 - Going between our entries fires no `hashchange`. `PdfSurfaceClient` reads the fragment to
