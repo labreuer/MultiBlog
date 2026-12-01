@@ -1391,7 +1391,8 @@ everything the bytes decide is ([PDF.md](PDF.md) §13).
 filled the same way: lazily on first read. A book is read by chapter. The PDF's own page is a
 reader that doesn't wait: its render asks only whether an outline is stored
 (`hasStoredOutline`), and a version with nothing stored is filled once the response is sent
-(PDF.md §10a).
+(PDF.md §10a). A version whose PDF can't be read is left with nothing stored, so each view
+of its page tries the fill again.
 
 - **What it is.** What the viewer's Contents pane shows: pdfjs's `getOutline()`, each
   destination resolved to a page with `getDestination` and `getPageIndex`, as

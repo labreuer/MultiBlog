@@ -86,9 +86,9 @@ async function openContents(page: Page) {
 
 /**
  * Marks the document, so a later look can tell a same-document Back from a
- * reload: Next reloads the page on a `popstate` to an entry whose state it
- * didn't write (pdf-history.ts's header), which reads exactly like Back
- * working, at the address the test expects.
+ * reload: Next reloads the page on a `popstate` to an entry whose state is an
+ * object without its `__NA` (pdf-history.ts's header), which reads exactly
+ * like Back working, at the address the test expects.
  */
 async function markDocument(page: Page) {
   await page.evaluate(() => {
@@ -159,11 +159,12 @@ test.describe("pdf viewer history", () => {
 
   test("a link to a named destination leaves an entry too", async ({ page }) => {
     // A load of its own, by way of another page: a `goto` that changes only
-    // the fragment is a fragment navigation, whose entry the viewer leaves
-    // alone (the fragment test below).
+    // the fragment is a fragment navigation, which the viewer answers by a
+    // jump and not by opening there (the fragment test below).
     await gotoOk(page, "/files");
     await gotoOk(page, `/pdf/${file.slug}#sheet=2`);
     await waitForViewer(page);
+    await markDocument(page);
     await expect(pageBox(page)).toHaveValue("2");
 
     await documentLink(page, 2).click();
@@ -171,8 +172,10 @@ test.describe("pdf viewer history", () => {
 
     // Back to the entry the page was *opened* on by `#sheet=`, which pdfjs's
     // own history restores by a grammar that doesn't know `sheet=` (§10d).
+    // A reload would open at sheet 2 as well, by the address.
     await page.goBack();
     await expect(pageBox(page)).toHaveValue("2");
+    expect(await stillTheSameDocument(page)).toBe(true);
   });
 
   test("a Contents entry leaves an entry, and the same entry again from where it landed doesn't", async ({ page }) => {
@@ -407,9 +410,13 @@ test.describe("pdf viewer history", () => {
     await expect.poll(() => scrollTop(page)).toBeCloseTo(left, -1);
     await expect(pageBox(page)).toHaveValue("5");
 
-    // The entry the reader jumped from holds its own view, not the top of the sheet its address names.
+    // The entry the reader jumped from holds its own view, not the top of the
+    // sheet its address names. A step inside the document this Back loaded,
+    // where a reload would open at sheet 2 by the address.
+    await markDocument(page);
     await page.goBack();
     await expect(pageBox(page)).toHaveValue("2");
+    expect(await stillTheSameDocument(page)).toBe(true);
 
     // And a fresh arrival at the same address is a new entry, which holds no view.
     await gotoOk(page, "/files");
@@ -417,6 +424,30 @@ test.describe("pdf viewer history", () => {
     await waitForViewer(page);
     await expect(pageBox(page)).toHaveValue("2");
     await expect.poll(() => scrollTop(page)).not.toBeCloseTo(left, -1);
+  });
+
+  test("a client navigation away, and Back, open the PDF where the reader left it, with no load", async ({ page }) => {
+    await openContents(page);
+    await page.getByRole("treeitem", { name: "Middle" }).click();
+    await expect(pageBox(page)).toHaveValue("5");
+    const left = await scrollAndSettle(page, 60);
+
+    // A `<Link>`: Next's own navigation, which unmounts the viewer and keeps
+    // the document. Back is then Next's replay of the entry, which keeps the
+    // entry's state, and the viewer mounts again on it (§10d).
+    await page.locator("header").getByRole("link", { name: "Files", exact: true }).click();
+    await page.waitForURL(/\/files$/);
+    await expect(page.locator(".pdfViewer")).toHaveCount(0);
+
+    await page.goBack();
+    await waitForViewer(page);
+    await expect.poll(() => scrollTop(page)).toBeCloseTo(left, -1);
+    await expect(pageBox(page)).toHaveValue("5");
+    expect((await entryView(page))?.index).toBe(1);
+
+    await page.goBack();
+    await expect(pageBox(page)).toHaveValue("1");
+    expect(await stillTheSameDocument(page)).toBe(true);
   });
 
   test("a passage link followed after a reload is jumped to", async ({ page }) => {
@@ -497,7 +528,7 @@ test.describe("pdf viewer history", () => {
     expect(await stillTheSameDocument(page)).toBe(true);
   });
 
-  test("Back from the viewer's first entry leaves the PDF as it always did", async ({ page }) => {
+  test("Back from the viewer's first entry leaves the PDF", async ({ page }) => {
     await gotoOk(page, "/files");
     await gotoOk(page, `/pdf/${file.slug}`);
     await waitForViewer(page);

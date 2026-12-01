@@ -36,9 +36,8 @@ around it.
 Read these before changing code that takes a file's id, reads `file`, `file_version` or
 `file_page_text`, links to `/pdf/…`, writes an anchor with a PDF target, or writes browser
 history on a PDF's page. That is search, MCP, anchored links, tags and the listings as much
-as the viewer. Each mistake compiles,
-lints and works on every file that has one version. CLAUDE.md points here and holds none of
-it, so this list is the whole of the warning.
+as the viewer. Each mistake compiles, lints and works on every file that has one version.
+CLAUDE.md points here and holds none of it, so this list is the whole of the warning.
 
 - **A PDF's bytes, page text, labels and anchors are a version's, never the file's** (§13,
   "Versions"). A file's id and a version's are both strings, and a migrated version 1 has its
@@ -692,10 +691,11 @@ Each of these fails in a way that does not look like its cause. Re-check them on
   the page it went to, which reads like a history or a scroll bug of ours. The viewer's
   event bus hands that one listener a layer whose focus doesn't scroll, and that focuses
   nothing while its page is out of view (`src/components/pdf/pdf-event-bus.ts`). It tells
-  the listener by the mark pdfjs puts on its own, and `goToDestination` is the only
-  listener of pdfjs's for `textlayerrendered` in this version: a second one would be
-  handed the same stand-in. `e2e/pdf-history.spec.ts` leaves a jump before its page is
-  drawn and then comes near it.
+  the listener by the `internal` option pdfjs adds its own listeners with. pdfjs asks for
+  one value there, a string it doesn't export; the bus takes any value for the mark, and
+  nothing of ours passes the option. `goToDestination` is the only listener of pdfjs's for
+  `textlayerrendered` in this version: a second one would be handed the same stand-in.
+  `e2e/pdf-history.spec.ts` leaves a jump before its page is drawn and then comes near it.
 - **There are FOUR runtime asset directories, not two**, all fetched by URLs pdfjs builds by
   concatenation, so no bundler can see them: `standard_fonts/`, `cmaps/`, **`wasm/`** (the
   JBIG2 and JPEG 2000 decoders) and `iccs/`. Copy all four into `public/` from a `prebuild`/
@@ -942,7 +942,9 @@ PDFs. The page reads whether the version has an outline from `file_version.outli
 (`hasStoredOutline`, docs/MCP.md §8) and hands it to the surface as `hasOutline`, so the
 panel is on the right tab from its first paint. A version with nothing stored waits on
 Contents, as it would with no hint, and the page has it read once its response is sent
-(`after()`, into `pdfMetadata`), so that happens once for a version.
+(`after()`, into `pdfMetadata`). That stores the answer, so it happens once for a version
+whose PDF can be read. One that can't be read stores nothing, and is tried again on every
+view (TODO.md, "A PDF's stored outline").
 
 **Four things pick Annotations for the reader**, because each needs something in that pane
 on screen, and the browser can't scroll to a card in a pane that isn't displayed:
@@ -1356,8 +1358,8 @@ the Contents pane call `goToDestination`, and the page box calls `goToPage`. Bot
 history the service was given by `setHistory` before they scroll, so those call sites know
 nothing about history. `goToDestination` also leaves a focus pending on the page it went
 to, which the viewer's event bus keeps from moving the view once the reader has gone on
-(§10, "Traps verified against 6.2.108"). Anything that scrolls `viewer` directly leaves no entry, and that is
-deliberate:
+(§10, "Traps verified against 6.2.108"). Anything that scrolls `viewer` directly leaves no
+entry, and that is deliberate:
 
 - **‹ ›** step like a scroll. An entry per click would bury every other one, which is why
   pdfjs's own viewer and the browsers' viewers leave them out too.
@@ -1414,7 +1416,17 @@ Writing no URL is what keeps the history out of everything else that reads the f
 - Going between our entries fires no `hashchange`. `PdfSurfaceClient` reads the fragment to
   decide which version to show, `use-pdf-fragment` resolves passages from it, and the
   viewer opens a sheet from it.
-- No fragment reaches Next's router, so §0's last mistake can't happen.
+- An entry the history pushes puts no fragment into Next's router, which is §0's last
+  mistake: it passes no URL, and Next's patched `pushState` tells the router nothing
+  without one. The router does take the fragment of an entry it replays. A Back or a
+  Forward onto an entry whose address has one sets its `canonicalUrl` from that address
+  (`completeTraverseNavigation`), and an entry a fragment navigation made is replayed
+  like any other once it holds Next's fields (below). A page loaded at a fragment's
+  address starts out the same way (`createInitialRouterState`). Read from Next's source,
+  that fragment goes back onto the address it came from (`HistoryUpdater`) and into no
+  route's stored address: a refresh learns no route, and a server action that
+  revalidates offers its address to a route already known, which keeps the one it has
+  (`discoverKnownRoute`).
 - No question arises of which version a `v=` should name.
 
 **An entry the browser made is given Next's fields before anything else.** A fragment
@@ -1484,12 +1496,23 @@ data is asserted in the spec's first test.
   entry onto a state that lacks them, and tell the router nothing when no URL is passed.
 - `HistoryUpdater` rewrites the current entry on every change of router state, in a
   `useInsertionEffect`, with the URL the router knows. It keeps the page's own fields only
-  for a history step and the first render (`preserveCustomHistoryState`).
+  for a history step and the first render (`preserveCustomHistoryState`). Where the change
+  is a navigation that pushes and the bar's address is not the one the router knows, it
+  pushes a new entry in place of the rewrite.
 
 And in `router-reducer/reducers/restore-reducer.js`, a step onto an entry with no tree
 keeps the tree the router has, which its comment says is for a fragment followed by an
 ordinary link. The history gives such an entry the tree of the entry before it on the
 same reasoning: a fragment navigation stays on the route.
+
+Three more places decide what a fragment in the router's address can do.
+`completeTraverseNavigation` (`segment-cache/navigation.js`) and
+`createInitialRouterState` both set `canonicalUrl` from an address with its fragment. In
+`router-reducer/reducers/server-action-reducer.js`, an action that revalidates is a
+navigation to the address the router knows, and one that pushes (`navigateType`); it
+offers that address to `discoverKnownRoute` (`segment-cache/optimistic-routes.js`), which
+returns the pattern a route already has and stores an address only for a route it is
+meeting for the first time.
 
 **A refresh costs the entry its view, and the history writes it back.** Posting a note,
 editing one and tagging all end in `router.refresh()`. The history keeps a copy in memory
@@ -1533,11 +1556,20 @@ unmount.
   grammar doesn't read. Opening one in a new tab opens the PDF at its first sheet.
 - A refresh that never reaches the surface's props leaves the entry without its view until
   the view next moves.
-- A refresh on an entry a fragment navigation made, before any history step has come back
-  onto it, takes the fragment off the address: Next rewrites the entry with the URL it
-  knows, and it has not heard of the fragment. The history's copy of the entry is kept by
-  fragment, so the entry's index goes with it, and a document's GoBack does nothing from
-  there until the next jump.
+- **A note written on an entry a fragment navigation made, before any history step has
+  come back onto it, leaves that entry behind.** Read from Next's source and not seen in a
+  browser. Next's router has not heard of the fragment, so the address it knows differs
+  from the one in the bar. Saving a note, finishing an edit, deleting and tagging are
+  server actions that revalidate, and Next treats one as a navigation that pushes
+  (`server-action-reducer.js`); `HistoryUpdater` then pushes a new entry at the address
+  without the fragment, with Next's fields alone and no `hashchange`, and the
+  `router.refresh()` that follows rewrites that one. The reader is a step further on than
+  they know, and the first Back returns to the fragment's entry. The new entry holds no
+  view and no index, because the history's copy is kept by fragment and no longer
+  matches. It is told a view when the view next moves, with index 0, so a
+  document's GoBack does nothing from there. An entry the history pushed from a
+  fragment's entry has the fragment's address too, and goes the same way. A `router.refresh()`
+  alone, with no action before it, takes the fragment off the entry's address in place.
 - An entry the browser made before the viewer was listening (a fragment followed while
   the viewer's code was still loading) is taken on when a Back or a Forward first comes
   onto it, and is counted then as a navigation from the entry the reader left. Its index

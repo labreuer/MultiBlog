@@ -20,11 +20,13 @@ import { pdfjsViewer } from "@/lib/pdfjs-client";
 // still there.
 //
 // **By wrapping the listener as pdfjs adds it**, since nothing later can get
-// in front of it: pdfjs marks its own listeners internal, with a symbol it
-// doesn't export, and an internal listener runs before every other. That mark
-// is how the listener is told from ours (`anno-layer.ts` listens for the same
-// event), and `goToDestination` is the only internal listener for it in
-// 6.2.108. The layer itself is not touched (§0's fourth invariant).
+// in front of it: pdfjs marks its own listeners with an option, `internal`,
+// and an internal listener runs before every other. That option is how the
+// listener is told from ours (`anno-layer.ts` listens for the same event),
+// and `goToDestination` is the only internal listener for it in 6.2.108.
+// pdfjs asks for one value there, a string it doesn't export; any value at
+// all is taken for the mark here, and nothing of ours passes the option. The
+// layer itself is not touched (§0's fourth invariant).
 
 type Listener = (data: unknown) => void;
 
