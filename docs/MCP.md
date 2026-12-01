@@ -1388,7 +1388,10 @@ everything the bytes decide is ([PDF.md](PDF.md) §13).
   "p. 12" today. This is display only, so PDF.md's rule holds.
 
 **The outline goes on `file_version` too**, as `outline Json?`, for the reasons labels do, and
-filled the same way: lazily on first read. A book is read by chapter.
+filled the same way: lazily on first read. A book is read by chapter. The PDF's own page is a
+reader that doesn't wait: its render asks only whether an outline is stored
+(`hasStoredOutline`), and a version with nothing stored is filled once the response is sent
+(PDF.md §10a).
 
 - **What it is.** What the viewer's Contents pane shows: pdfjs's `getOutline()`, each
   destination resolved to a page with `getDestination` and `getPageIndex`, as

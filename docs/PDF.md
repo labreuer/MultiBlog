@@ -913,20 +913,36 @@ answer, not an error. The pane says so. `scripts/make-test-pdf.ts` can write one
 array, a named destination, and a closed-by-default subtree) because nothing else in the repo
 has one to test against.
 
-**The side panel opens on Contents**, both while the outline loads and once it is found. It
-opens on Annotations for a document with no outline, or one that failed to load, since a
-pane saying there is nothing to show is no place to land. The tab is derived during render
-from the outline's status (`PdfAnnotationSurface`'s `activePane`), not set from an effect,
-so a reader who has picked a tab is never moved off it when the outline arrives. Three
-things pick Annotations for the reader, because each needs a card on screen and the
-browser can't scroll to one in a pane that isn't displayed:
+**The side panel opens on Contents** for a document with an outline. It opens on
+Annotations for a document with none, or one whose outline failed to load, since a pane
+saying there is nothing to show is no place to land. The tab is derived during render
+(`PdfAnnotationSurface`'s `activePane`), not set from an effect, so a reader who has picked
+a tab is never moved off it when the outline arrives.
+
+**The server's stored outline answers until the document's own does.** `getOutline()`
+answers only once the document has loaded, which can take seconds, and a panel that waited
+on Contents for it would hide a document's notes for that long and then change tab, on most
+PDFs. The page reads whether the version has an outline from `file_version.outline`
+(`hasStoredOutline`, docs/MCP.md §8) and hands it to the surface as `hasOutline`, so the
+panel is on the right tab from its first paint. A version with nothing stored waits on
+Contents, as it would with no hint, and the page has it read once its response is sent
+(`after()`, into `pdfMetadata`), so that happens once for a version.
+
+**Four things pick Annotations for the reader**, because each needs something in that pane
+on screen, and the browser can't scroll to a card in a pane that isn't displayed:
 
 - arriving by a note's permalink, a bare-name fragment;
+- arriving by a fragment that names a note on another version of the file, which lands on
+  the note's entry in the list of notes on other versions (`useArrivedEntry`);
 - clicking a highlight, which shows its card a frame later, once the pane is displayed;
-- the selection's Annotate button.
+- the selection's Annotate button, whose composer is in that pane.
+
+The second and the last open the panel as well, where it is closed. The first and the
+third change the tab and leave the panel as it is. For a highlight that is deliberate: on
+a phone the panel is an overlay, and a tap on the document mustn't cover it.
 
 On a wide screen this means a document with an outline opens without its notes in the
-rail beside it until the reader picks Annotations.
+rail beside it until the reader picks Annotations (docs/MARGIN_NOTES.md, "The PDF rail").
 
 **A title can hold NULs**, as a page label can, in a literal string or a UTF-16 one alike.
 The stored copy drops them, for §10b's reason.

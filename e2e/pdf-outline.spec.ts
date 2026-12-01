@@ -345,6 +345,36 @@ test.describe("pdf contents pane", () => {
     }
   });
 
+  test("a PDF with no outline opens on Annotations before the document has loaded", async ({ page }) => {
+    const plain = await createTestFile({ ownerEmail: ADMIN_EMAIL, visibility: "SHARED" });
+    try {
+      await signIn(page, ADMIN_EMAIL);
+      // The bytes are held back, so the viewer can't have asked the document
+      // for its outline yet: the tab is the one the server's stored outline
+      // chose (docs/PDF.md §10a). Left to the document, the panel would wait
+      // on Contents for as long as the load takes and change tab after it.
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route("**/api/files/**", async (route) => {
+        await held;
+        await route.continue();
+      });
+
+      await gotoOk(page, `/pdf/${plain.slug}`);
+      const annotationsTab = page.getByRole("tab", { name: "Annotations" });
+      await expect(annotationsTab).toHaveAttribute("aria-selected", "true");
+      expect(await page.locator(".pdfViewer .page").count(), "the document hasn't loaded").toBe(0);
+
+      release();
+      await waitForViewer(page);
+      await expect(annotationsTab).toHaveAttribute("aria-selected", "true");
+    } finally {
+      await deleteTestFile(plain.id);
+    }
+  });
+
   test("a PDF with no outline says so", async ({ page }) => {
     const plain = await createTestFile({ ownerEmail: ADMIN_EMAIL, visibility: "SHARED" });
     try {

@@ -48,7 +48,7 @@ import { storePageMap } from "@/lib/pdf-page-map-build";
 import { changeTagSlug, uniqueTagSlug } from "@/lib/tag-slug";
 import { targetFromColumns, targetToColumns, type AnchorTarget } from "@/lib/anchors";
 import { UploadError, deleteBytesIfUnreferenced, storagePathFor, storedByteSize, storeUploadStream } from "@/lib/file-storage";
-import { currentTextVersion, extractPdf } from "@/lib/pdf-extract";
+import { currentTextVersion, extractPdf, extractPdfMetadata } from "@/lib/pdf-extract";
 import { pdfMetadata } from "@/lib/pdf-metadata";
 import { parsePdfTarget, rectToQuad } from "@/lib/pdf-anchor";
 import { parsePageMap } from "@/lib/pdf-page-map";
@@ -875,6 +875,10 @@ export async function createTestFile(opts: {
     );
     if (stored.sha256 !== sha256) throw new Error(`Stored sha ${stored.sha256} differs from the computed ${sha256}.`);
     const parsed = await extractPdf(await readFile(storagePathFor(stored.sha256)));
+    // Labels and the outline are stored as the upload stores them
+    // (file-ingest.ts), so the page knows whether there is an outline before
+    // the viewer has loaded the document (docs/PDF.md §10a).
+    const metadata = await extractPdfMetadata(await readFile(storagePathFor(stored.sha256)));
 
     // The upload's own writer (createFileWithFirstVersion), so the file has
     // its version 1 as an uploaded one does: with an id of its own, which no
@@ -895,6 +899,7 @@ export async function createTestFile(opts: {
           sha256: stored.sha256,
           pageCount: parsed.pageCount,
           pages: { textVersion: parsed.textVersion, texts: parsed.pages },
+          metadata,
         },
       }),
     );

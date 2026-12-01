@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { DocVisibility } from "@/generated/prisma/enums";
 import { notFound, redirect } from "next/navigation";
+import { after } from "next/server";
 import { canUserManageFile, canUserReadFile } from "@/lib/file-authz";
 import { resolveFileParam } from "@/lib/file-slug";
 import { gated, type AccessRejection } from "@/lib/route-access";
@@ -19,6 +20,7 @@ import AnchoredLinkTray from "@/components/anchored-link/AnchoredLinkTray";
 import { fileVersionTitle, pdfPath, type ShownVersion } from "@/lib/file-version";
 import { VERSION_SUMMARY_SELECT, linkVersionsOf, summariseVersions, type FileVersionSummary } from "@/lib/file-version-data";
 import { linkVersionsJson } from "@/lib/pdf-link-reading";
+import { hasStoredOutline, pdfMetadata } from "@/lib/pdf-metadata";
 import styles from "./page.module.css";
 
 // PLAN.md §19, docs/PDF.md §13 "Addresses" — the PDF reading view, for both
@@ -162,6 +164,17 @@ export async function PdfReading({ slug, versionNumber, sel }: { slug: string; v
   // as long as it is open, whichever version becomes the latest meanwhile.
   const fileUrl = `/api/files/${file.id}/${sha256}`;
 
+  // docs/PDF.md §10a — which tab the side panel opens on is decided by
+  // whether the document has an outline, and the viewer learns that only once
+  // it has loaded the document. The stored outline answers on the first
+  // paint. A version with none stored yet (docs/MCP.md §8: one whose upload
+  // couldn't read it, or that was uploaded before outlines were stored) is
+  // read once this response is sent, so its next opening knows.
+  const hasOutline = await hasStoredOutline(shown.id);
+  if (hasOutline === null) {
+    after(() => pdfMetadata(shown.id).catch((err) => console.error(`[pdf] couldn't store the outline of file version ${shown.id}:`, err)));
+  }
+
   // docs/ANCHORED_LINKS.md — the link ?sel= names, as this viewer may see
   // it, delivered as an initial prop. Initial props are the one delivery
   // that safely crosses the ssr:false boundary below (CLAUDE.md's
@@ -231,6 +244,7 @@ export async function PdfReading({ slug, versionNumber, sel }: { slug: string; v
         linkVersions={linkVersions}
         manageHref={manageHref}
         fileUrl={fileUrl}
+        hasOutline={hasOutline}
         // A version's own page says "the latest" beside its title while it is.
         title={shown.address === "version" && shown.isLatest ? `${readingTitle(file, shown)} (the latest)` : readingTitle(file, shown)}
         entries={entries}

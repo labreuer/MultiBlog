@@ -114,6 +114,12 @@ type Props = {
   /** The file's manage page, for whoever may manage it (a waiting version's banner links it); null for every other reader. */
   manageHref: string | null;
   fileUrl: string;
+  /**
+   * Whether the document has an outline, as the server has it stored, or null
+   * where it has nothing stored. It stands in for the document's own answer
+   * until that arrives (`activePane`).
+   */
+  hasOutline: boolean | null;
   title: string;
   entries: PdfAnnotationEntry[];
   /** The file's notes on its other versions — refetched alongside `entries`. */
@@ -145,6 +151,7 @@ export default function PdfAnnotationSurface({
   linkVersions,
   manageHref,
   fileUrl,
+  hasOutline,
   title,
   entries,
   elsewhere,
@@ -179,9 +186,10 @@ export default function PdfAnnotationSurface({
     () => window.matchMedia(POSITIONED_MEDIA_QUERY).matches,
   );
   // The tab the reader picked, or null while they haven't, when the panel
-  // shows the document's Contents (`defaultPane`, below the outline). A link to
-  // a note picks Annotations for them: the card it names is in that pane, and
-  // the browser can't scroll to a card in a pane that isn't displayed.
+  // shows Contents or Annotations by whether the document has an outline
+  // (`activePane`, below the outline). A link to a note picks Annotations for
+  // them: the card it names is in that pane, and the browser can't scroll to
+  // a card in a pane that isn't displayed.
   const [chosenPane, setChosenPane] = useState<string | null>(() => (isNoteFragment(window.location.hash) ? ANNOTATIONS_PANE : null));
   useEffect(() => {
     const onHashChange = () => {
@@ -457,12 +465,16 @@ export default function PdfAnnotationSurface({
   // document. So the fraction lives in the scroll handler and the id is set
   // only when it actually differs — see `onMoved` below.
   const outline = usePdfOutline(handle);
-  // The side panel opens on Contents, while the outline loads and once it is
-  // found, and on Annotations for a document with none, which is most of them
-  // (docs/PDF.md §10a): a tab saying there is nothing to show is no place to
-  // land. Derived, not set from an effect, so a reader who has picked a tab is
-  // never moved off it when the outline arrives.
-  const activePane = chosenPane ?? (outline.status === "absent" || outline.status === "error" ? ANNOTATIONS_PANE : CONTENTS_PANE);
+  // The side panel opens on Contents for a document with an outline, and on
+  // Annotations for one with none (docs/PDF.md §10a): a tab saying there is
+  // nothing to show is no place to land. The document's own answer comes only
+  // once it has loaded, which can be seconds, so until then the server's
+  // stored copy answers, and the panel opens on the right tab from its first
+  // paint. Where nothing is stored the panel waits on Contents. Derived, not
+  // set from an effect, so a reader who has picked a tab is never moved off
+  // it when the outline arrives.
+  const outlineFound = outline.status === "loading" ? hasOutline : outline.status === "ready";
+  const activePane = chosenPane ?? (outlineFound === false ? ANNOTATIONS_PANE : CONTENTS_PANE);
   const activePaneRef = useRef(activePane);
   useEffect(() => {
     activePaneRef.current = activePane;
