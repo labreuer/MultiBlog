@@ -13,6 +13,7 @@ import {
   deleteTestReferences,
   deleteTestUser,
   fillTestFileMetadata,
+  setTestReferenceDeleted,
   setTestReferenceFile,
   uniqueEmail,
   getCitationSources,
@@ -492,6 +493,83 @@ test("create_ref ties a work to a PDF the account may read, refuses one it may n
   } finally {
     await deleteTestReferences(prefix);
     await deleteTestFile(mine.id);
+    await deleteTestFile(theirs.id);
+    await deleteTestUser(other.email);
+    await agent.dispose();
+  }
+});
+
+// docs/CITATIONS.md, "MCP" — update_ref ties a work already in the library to
+// a PDF already uploaded, names the PDF it replaces only as far as the account
+// may read it, unties with null, and leaves the record alone unless sent one.
+test("update_ref ties an existing work to an existing PDF, names the one it replaces, unties it, and refuses one the account may not read", async ({ request }) => {
+  const agent = await createAgent(request);
+  const prefix = `e2eupdpdf${Date.now().toString(36)}`;
+  const key = `${prefix}-tied1990`;
+  const other = await createTestUser({ email: uniqueEmail("updpdf-owner"), role: "AUTHOR" });
+  const first = await createTestFile({ ownerEmail: ADMIN_EMAIL, visibility: "SHARED" });
+  const second = await createTestFile({ ownerEmail: ADMIN_EMAIL, visibility: "SHARED" });
+  const theirs = await createTestFile({ ownerEmail: other.email, visibility: "PRIVATE" });
+  try {
+    const title = `Tied ${prefix}`;
+    const made = await agent.call("create_ref", { csl: { type: "book", title, author: [{ family: `Tied${prefix}` }], issued: { "date-parts": [[1990]] } }, key, short: "TD" });
+    expect(made.isError, JSON.stringify(made.error)).toBe(false);
+
+    // Neither a record nor a file: nothing to do.
+    const empty = await agent.call("update_ref", { key });
+    expect(empty.error.code).toBe("invalid");
+
+    // A file alone, by its URL: the record and the abbreviation stay.
+    const tied = await agent.call("update_ref", { key, file: `/pdf/${first.slug}` });
+    expect(tied.isError, JSON.stringify(tied.error)).toBe(false);
+    expect(tied.result).toMatchObject({ key, pdf: `/pdf/${first.slug}` });
+    expect(tied.result.replacedPdf).toBeUndefined();
+    expect(tied.result.entry).toContain(title);
+    expect(await getTestReference(key)).toMatchObject({ short: "TD", deleted: false });
+
+    // Another, by id, replaces it and says which it replaced.
+    const moved = await agent.call("update_ref", { key, file: second.id });
+    expect(moved.isError, JSON.stringify(moved.error)).toBe(false);
+    expect(moved.result).toMatchObject({ pdf: `/pdf/${second.slug}`, replacedPdf: `/pdf/${first.slug}` });
+
+    // A PDF the account may not read is not found, and the tie stays.
+    const refused = await agent.call("update_ref", { key, file: `/pdf/${theirs.slug}` });
+    expect(refused.error.code).toBe("not_found");
+
+    // One it can't read, put there by someone else, is named without its address when replaced.
+    await setTestReferenceFile(key, theirs.id);
+    // The same call as the first tie, repeated on purpose: a new idempotencyKey says so.
+    const over = await agent.call("update_ref", { key, file: `/pdf/${first.slug}`, idempotencyKey: `${prefix}-over` });
+    expect(over.isError, JSON.stringify(over.error)).toBe(false);
+    expect(over.result).toMatchObject({ pdf: `/pdf/${first.slug}`, replacedPdf: "a PDF you can't open" });
+
+    // A record and a file in one call.
+    const both = await agent.call("update_ref", { key, csl: { type: "book", title: `Retitled ${prefix}`, author: [{ family: `Tied${prefix}` }] }, file: `/pdf/${second.slug}` });
+    expect(both.isError, JSON.stringify(both.error)).toBe(false);
+    expect(both.result).toMatchObject({ pdf: `/pdf/${second.slug}`, replacedPdf: `/pdf/${first.slug}` });
+    expect(both.result.entry).toContain(`Retitled ${prefix}`);
+
+    // A record alone keeps the PDF.
+    const recordOnly = await agent.call("update_ref", { key, csl: { type: "book", title, author: [{ family: `Tied${prefix}` }] } });
+    expect(recordOnly.isError, JSON.stringify(recordOnly.error)).toBe(false);
+    expect(recordOnly.result).toMatchObject({ pdf: `/pdf/${second.slug}` });
+
+    // null unties it.
+    const untied = await agent.call("update_ref", { key, file: null });
+    expect(untied.isError, JSON.stringify(untied.error)).toBe(false);
+    expect(untied.result.pdf).toBeUndefined();
+    expect(untied.result.replacedPdf).toBe(`/pdf/${second.slug}`);
+    const found = await agent.call("find_refs", { query: `Tied${prefix}` });
+    expect(found.result.references).toEqual([expect.not.objectContaining({ pdf: expect.anything() })]);
+
+    // A deleted work is refused: a person deleted it.
+    await setTestReferenceDeleted(key, true);
+    const gone = await agent.call("update_ref", { key, file: `/pdf/${first.slug}`, idempotencyKey: `${prefix}-gone` });
+    expect(gone.error.code).toBe("conflict");
+  } finally {
+    await deleteTestReferences(prefix);
+    await deleteTestFile(first.id);
+    await deleteTestFile(second.id);
     await deleteTestFile(theirs.id);
     await deleteTestUser(other.email);
     await agent.dispose();
