@@ -100,7 +100,7 @@ and export"). Everything below not listed here is still a plan: Later.
   answers to (Pages, below).
 - **The entry format:** `src/lib/references/entry.ts`, the one bibliography entry the house
   styles share.
-- **MCP:** `find_refs` and `create_ref` (`src/lib/mcp/tools/references.ts`). The names are
+- **MCP:** `find_refs`, `create_ref` and `update_ref` (`src/lib/mcp/tools/references.ts`). The names are
   short because a listed name is `multiblog_` and at most eleven characters more, claude.ai's
   limit ([MCP.md](MCP.md) §21, "The names"); the spec that holds every tool to it refused the
   longer pair.
@@ -336,8 +336,9 @@ address names the reference rather than the PDF.
   people and agents.
 - In the UI, import is by pasting, picking or dropping a library in any common export format, one item or
   many (Import and export, below).
-- MCP agents create references through `create_ref` and correct a record through
-  `update_ref` (MCP, below). Renaming a key and setting an abbreviation or a PDF stay in the UI.
+- MCP agents create references through `create_ref`, and correct a record or the PDF it is
+  tied to through `update_ref` (MCP, below). Renaming a key and setting an abbreviation stay in
+  the UI.
 
 **Duplicates are caught by DOI and ISBN.**
 
@@ -385,7 +386,8 @@ page of it for whoever may read it (Labels, "The link").
   - **In the File column of `/references`**, where you are when tidying the library: a writer's
     ✎ opens a search of the PDFs they may read, by title, slug or file name, and a way to remove
     the PDF.
-  - **By `create_ref`**, as its `file` (MCP, below). Changing one afterwards stays in the UI.
+  - **By `create_ref` and `update_ref`**, as their `file` (MCP, below): tied as the work is added,
+    or afterwards, when the work or the PDF was already there.
 - **A private PDF says so.** A citation opens it only for people who may read it, its owners,
   and everyone else gets the reference's page. The PDF's panel says this, and the File column
   marks it private.
@@ -581,9 +583,19 @@ post's labels, and a republish refreshes both.
 - `find_refs`, by key, title, author, DOI or ISBN, beside `find_users` and `find_tags`.
 - `find_refs` answers each work's PDF, as `pdf: "/pdf/<slug>"`, where the agent's account may
   read it.
-- `update_ref` (the `write` scope; AUTHOR and above): a work's key and a whole CSL-JSON record,
-  through `replaceReference`, so an agent can correct a record it added. A deleted work is
-  refused, never restored (Replacing a record, below).
+- `update_ref` (the `write` scope; AUTHOR and above): a work's key, and a whole CSL-JSON record,
+  its `file`, or both, so an agent can correct a record it added and tie a work to its PDF when
+  both are already in MultiBlog. A deleted work is refused, never restored (Replacing a record,
+  below).
+  - A record alone goes through `replaceReference`; a `file`, with a record or without one,
+    through `updateReference`, one write for both, so neither lands without the other.
+  - Its `file` is checked as `create_ref`'s is, and `null` unties the work. It is an edit of
+    the reference, as the PDF's panel and the File column make one, so it is `write` and not
+    `manage`: who may read the PDF doesn't change, since a citation opens it only for them.
+  - A `file` replaces any PDF the work had, as adding it on the PDF's panel moves it, and the
+    answer names the one replaced as `replacedPdf`: its address where the agent may read it,
+    and "a PDF you can't open" otherwise, as the File column says. Every answer names the
+    work's PDF as `pdf`, where the agent may read it, as `find_refs` does.
 - `create_ref` (the `write` scope; AUTHOR and above, by the token's account).
   - Its `file` ties the work to its PDF, by `/pdf/<slug>` or id, refused as not found unless the
     account may read it.
@@ -960,7 +972,8 @@ reference's record with another, each through `replaceReference` (`reference-wri
   file dropped on it, one only, puts its text in the box. A deleted
   reference has none: restore it first.
 - **`update_ref`**, an MCP tool beside `create_ref`: a reference's key and a CSL-JSON record,
-  through `replaceReference`, so an agent can correct a record it added. `create_ref` refuses
+  through `replaceReference` (or `updateReference` when a `file` comes with it, MCP, above),
+  so an agent can correct a record it added. `create_ref` refuses
   the corrected record as a duplicate of the one it corrects. A deleted reference is refused,
   never restored: a person deleted it.
 

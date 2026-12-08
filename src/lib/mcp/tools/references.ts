@@ -1,17 +1,19 @@
 import { z } from "zod";
 import { onceWithin } from "@/lib/api/idempotency";
+import { prisma } from "@/lib/prisma";
 import { findReferences, referenceByKey } from "@/lib/reference-data";
 import { readableFiles } from "@/lib/reference-files";
-import { notFound } from "@/lib/api/errors";
-import { createReference, referencePath, replaceReference, resolveReferenceKey } from "@/lib/reference-write";
+import { ApiError, invalid, notFound } from "@/lib/api/errors";
+import { createReference, referencePath, replaceReference, resolveReferenceKey, updateReference } from "@/lib/reference-write";
 import { entryText } from "@/lib/references/entry";
 import { readableFile } from "../resolve";
-import { defineTool, listedName } from "../tool";
+import { defineTool, listedName, type McpContext } from "../tool";
 
 // docs/CITATIONS.md, "MCP" — the reference library from a machine client:
-// look a work up, add one with its PDF, and correct the record of one.
-// Renaming a key and setting an abbreviation or a PDF stay in the UI. A work's PDF is under the files' read rule, so `find_refs` names one
-// only to an agent whose account may read it.
+// look a work up, add one with its PDF, and correct the record of one or the
+// PDF it is tied to. Renaming a key and setting an abbreviation stay in the
+// UI. A work's PDF is under the files' read rule, so `find_refs` and
+// `update_ref` name one only to an agent whose account may read it.
 
 const MAX_RESULTS = 20;
 
@@ -99,29 +101,67 @@ export const createReferenceTool = defineTool({
   },
 });
 
+/** What an answer says of a PDF: its address where the agent may read it, and that it can't otherwise. */
+async function pdfNamed(ctx: McpContext, fileId: string): Promise<string> {
+  const file = (await readableFiles(ctx.actor, [fileId])).get(fileId);
+  return file ? `/pdf/${file.slug}` : "a PDF you can't open";
+}
+
 export const updateReferenceTool = defineTool({
   name: "update_ref",
   scope: "WRITE",
-  description: `Correct a work in the reference library by replacing its CSL-JSON record whole: a field the new record lacks is removed. Its key, abbreviation, PDF and citations stay, and the citations are relabelled. Read the record first with ${listedName("find_refs")}. Refused as duplicate when another work holds the new record's DOI or ISBN, as invalid for one that fails its check, and as conflict for a deleted work, which a person deleted.`,
+  description: `Correct a work in the reference library, by its key: its CSL-JSON record, the PDF it is tied to, or both. A record replaces the old one whole: a field the new record lacks is removed. Its key, abbreviation and citations stay, and the citations are relabelled. Read the record first with ${listedName("find_refs")}. A PDF is one you can read, by its /pdf/<slug> URL or id, and replaces any PDF the work had, which the answer names; null unties the work from its PDF. Refused as duplicate when another work holds the new record's DOI or ISBN, as invalid for one that fails its check or for a file that isn't a PDF, and as conflict for a deleted work, which a person deleted.`,
   input: z.strictObject({
     key: z.string().min(1).max(200).describe("The work's key, as find_refs gives it; a key it used to have finds it too."),
     csl: z
       .looseObject({ type: z.string().optional(), title: z.string() })
+      .optional()
       .describe("The whole CSL-JSON record, as create_ref takes one."),
+    file: z
+      .string()
+      .min(1)
+      .max(2000)
+      .nullable()
+      .optional()
+      .describe("The work's PDF in MultiBlog, by its /pdf/<slug> URL or id, so a citation at a page opens it there; null to untie it. You must be able to read it."),
     idempotencyKey,
   }),
-  output: z.object({ key: z.string(), url: z.string(), entry: z.string() }),
+  output: z.object({
+    key: z.string(),
+    url: z.string(),
+    entry: z.string(),
+    pdf: z.string().optional(),
+    replacedPdf: z.string().optional(),
+  }),
   readOnly: false,
   destructive: false,
-  searchHint: "correct edit fix reference citation bibliography record library",
+  searchHint: "correct edit fix reference citation bibliography record library attach tie PDF file",
   async run(args, ctx) {
     const { idempotencyKey: key, ...rest } = args;
+    if (rest.csl === undefined && rest.file === undefined) throw invalid("Send csl, file, or both.");
     return onceWithin(ctx.token.id, "update_ref", rest, key, async () => {
       const found = await resolveReferenceKey(rest.key);
       if (!found) throw notFound("That reference");
-      const replaced = await replaceReference(ctx.actor, found.id, rest.csl, { restore: false });
-      const reference = await referenceByKey(replaced.key);
-      return { key: replaced.key, url: referencePath(replaced.key), entry: reference ? entryText(reference.item) : "" };
+      if (rest.file === undefined) {
+        const replaced = await replaceReference(ctx.actor, found.id, rest.csl, { restore: false });
+        return answer(ctx, replaced.key);
+      }
+      if (found.deleted) {
+        throw new ApiError("conflict", "That reference is deleted; a person deleted it, and only a person restores it.", { key: found.key });
+      }
+      const fileId = rest.file === null ? null : (await readableFile(ctx.actor, rest.file)).id;
+      const before = await prisma.reference.findUnique({ where: { id: found.id }, select: { fileId: true } });
+      // One write for the record and the PDF, so neither lands without the other.
+      const updated = await updateReference(ctx.actor, found.id, { fileId, ...(rest.csl !== undefined ? { csl: rest.csl } : {}) });
+      const replacedPdf = before?.fileId && before.fileId !== fileId ? await pdfNamed(ctx, before.fileId) : undefined;
+      return { ...(await answer(ctx, updated.key)), ...(replacedPdf ? { replacedPdf } : {}) };
     }) as Promise<never>;
   },
 });
+
+/** A work as `update_ref` answers it: its key, page, entry, and its PDF where the agent may read it. */
+async function answer(ctx: McpContext, key: string): Promise<{ key: string; url: string; entry: string; pdf?: string }> {
+  const reference = await referenceByKey(key);
+  const file = reference?.fileId ? (await readableFiles(ctx.actor, [reference.fileId])).get(reference.fileId) : undefined;
+  return { key, url: referencePath(key), entry: reference ? entryText(reference.item) : "", ...(file ? { pdf: `/pdf/${file.slug}` } : {}) };
+}
