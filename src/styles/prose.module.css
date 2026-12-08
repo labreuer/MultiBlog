@@ -42,6 +42,15 @@
   color: var(--text-secondary);
 }
 
+/* A monospace face has a far larger x-height than the serif around it (about
+   0.55 of its size against Georgia's 0.48), so code set at the body size reads
+   a size too big. 0.85em brings its x-height to the serif's. In em, so it
+   scales with a heading as well as a paragraph, and a code block's `pre code`
+   takes the same ratio. */
+.prose :global(code) {
+  font-size: 0.85em;
+}
+
 /* Tables (docs/TABLES.md). `.tableWrapper` is the one element both surfaces
    share: the editor's TableView node view draws it, and the static renderer
    emits it because Table is configured with renderWrapper (tiptap-schema.ts).

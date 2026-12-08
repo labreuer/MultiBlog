@@ -237,6 +237,8 @@ Two competing font stacks are in play, both deliberate:
   `.title`), the comments `<h2>` (`CommentSection.module.css` `.heading`), and the landing
   page's text banner (`page.module.css` `.bannerText`, `SITE_BANNER_TEXT`). Chosen for
   reading comfort; `.prose` also sets `font-size: 1.125rem; line-height: 1.5`.
+  Code inside `.prose`, inline or in a block, keeps the browser's monospace face at
+  `0.85em`, which puts its larger x-height level with the serif's.
 - **UI chrome** (nav, forms, byline metadata): system sans-serif —
   `-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif` on page containers — or
   simply inherits the global `Arial, Helvetica, sans-serif` body default where no
