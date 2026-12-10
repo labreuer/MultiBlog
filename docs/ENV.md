@@ -47,7 +47,7 @@ a deleted or demoted account keeps a session it already had. Lower, every signed
 costs one indexed read that much more often. Nothing sets it by default, the e2e server
 included: a spec makes a session due by moving its token's `checkedAt` back (e2e/README.md).
 
-## Collab: three variables answering three different questions
+## Collab: four variables answering four different questions
 
 This is the one cluster where picking the wrong variable produces a bug that is invisible
 locally and total in production.
@@ -89,6 +89,14 @@ The symptom was "Annotation can't be empty." on every annotation. PLAN.md §13m 
 account. The generalizable half: a `NEXT_PUBLIC_` var answers "how does the *browser* reach
 this", which is the wrong question for a server-to-server call and happens to give the same
 answer as the right one only until a reverse proxy exists.
+
+### `COLLAB_HOST` (optional, bare) — "which address does collab *listen* on?"
+
+Unset, `server/collab.ts` binds `127.0.0.1` under `NODE_ENV=production`, which every collab
+unit sets (DEPLOY.md §6), so only nginx and the Next server on the same box reach it. In any
+other environment it binds every address, so a phone on the LAN can reach a dev slot.
+Set it only when collab runs on a host of its own, and then `COLLAB_INTERNAL_URL` names
+that host too.
 
 ### Not an env var, but the same class of confusion
 

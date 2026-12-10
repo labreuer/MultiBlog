@@ -186,21 +186,36 @@ done
 # Answering, so the previous build is no longer worth its ~1.2 GB.
 rm -rf .deploy
 
-# The web unit binds to 127.0.0.1, so nginx is the only way in and the
-# X-Real-IP it sets can be trusted (DEPLOY.md §6, §7). This script never edits
-# a unit under /etc/systemd/system, so a unit written before it took `-H`, or
-# copied from one that was, listens on every address with nothing else to say
-# so. It warns and never fails the deploy: the fix needs root.
-echo "==> Checking what $WEB_UNIT listens on"
-listen="$(ss -Hltn "sport = :$WEB_PORT" | awk '{print $4}' | sort -u)"
-exposed="$(printf '%s\n' "$listen" | grep -v '^127\.0\.0\.1:' || true)"
-if [ -n "$exposed" ]; then
-    echo "    WARNING: $WEB_UNIT listens on $(echo $exposed), not only 127.0.0.1." >&2
-    echo "    Give its ExecStart \`-- -H 127.0.0.1\`, then daemon-reload and restart it" >&2
-    echo "    (DEPLOY.md §10, \"What a deploy leaves alone\")." >&2
-else
-    echo "    127.0.0.1:$WEB_PORT only"
-fi
+# Both units bind to 127.0.0.1, so nginx is the only way in (DEPLOY.md §6,
+# §7), and the X-Real-IP it sets can be trusted. The web unit's bind is its
+# ExecStart's `-H`, and this script never edits a unit under
+# /etc/systemd/system, so a unit written before it took `-H`, or copied from
+# one that was, listens on every address with nothing else to say so. The
+# collab unit's is server/collab.ts's own default under NODE_ENV=production
+# (docs/ENV.md, COLLAB_HOST). Each check warns and never fails the deploy:
+# the web fix needs root. The collab port is .env's COLLAB_PORT, which the
+# unit loads as its EnvironmentFile.
+COLLAB_PORT="$(sed -n 's/^COLLAB_PORT=//p' .env | tr -d "\"'" | head -1)"
+COLLAB_PORT="${COLLAB_PORT:-1234}"
+check_bind() {
+    local unit="$1" port="$2" fix="$3"
+    echo "==> Checking what $unit listens on"
+    local listen exposed
+    listen="$(ss -Hltn "sport = :$port" | awk '{print $4}' | sort -u)"
+    exposed="$(printf '%s\n' "$listen" | grep -Ev '^(127\.0\.0\.1|\[::1\]):' | grep . || true)"
+    if [ -z "$listen" ]; then
+        echo "    WARNING: nothing listens on :$port yet." >&2
+    elif [ -n "$exposed" ]; then
+        echo "    WARNING: $unit listens on $(echo $exposed), not only 127.0.0.1." >&2
+        echo "    $fix" >&2
+    else
+        echo "    loopback only, :$port"
+    fi
+}
+check_bind "$WEB_UNIT" "$WEB_PORT" \
+    "Give its ExecStart \`-- -H 127.0.0.1\`, then daemon-reload and restart it (DEPLOY.md §10, \"What a deploy leaves alone\")."
+check_bind "$COLLAB_UNIT" "$COLLAB_PORT" \
+    "Check that its unit sets NODE_ENV=production and that .env sets no COLLAB_HOST (docs/ENV.md)."
 
 # Claude's and Claude Code's published OAuth client documents, against the
 # pins in src/lib/oauth/pinned-clients.ts (docs/MCP.md §21, "Which clients").

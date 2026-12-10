@@ -29,9 +29,9 @@ real admin.
 - App and collab are **separate long-running processes**, each its own systemd unit, both
   proxied under a **single hostname** — the app at `/`, collab at `/collab`.
 - Postgres binds to localhost; nothing but nginx (80/443) and SSH (22) is exposed.
-- The collab port (1234) is **never** opened on the firewall — nginx proxies WebSocket
-  traffic to it. Browsers connect to `wss://<app-host>/collab` and nginx upgrades to the
-  local ws. The Hocuspocus document id travels in-band, so the `/collab` path prefix needs
+- The collab port (1234) is **never** opened on the firewall, and collab binds `127.0.0.1`
+  in production (docs/ENV.md, `COLLAB_HOST`) — nginx proxies WebSocket traffic to it.
+  Browsers connect to `wss://<app-host>/collab` and nginx upgrades to the local ws. The Hocuspocus document id travels in-band, so the `/collab` path prefix needs
   no rewriting.
 
 ---
@@ -880,9 +880,11 @@ The script never empties anything the running site reads from. In order:
 5. The new build is swapped in for `.next` by rename, the old one goes to `.deploy/prev/`, and
    both units restart.
 6. It waits for the app to answer, then deletes `.deploy/`.
-7. It checks that the web unit listens on `127.0.0.1` alone (§7, "nginx is the only way in"),
-   and prints a `WARNING` when it doesn't. It never fails the deploy, since the fix needs
-   root ("What a deploy leaves alone", below).
+7. It checks that the web and collab units each listen on loopback alone (§7, "nginx is the
+   only way in"), and prints a `WARNING` when one doesn't. It never fails the deploy, since
+   the web fix needs root ("What a deploy leaves alone", below). Collab binds `127.0.0.1` by
+   itself under the unit's `NODE_ENV=production` (docs/ENV.md, `COLLAB_HOST`), so a warning
+   there means that line is missing or `.env` sets `COLLAB_HOST`.
 8. It fetches Claude's and Claude Code's published OAuth client documents and compares each
    with its pin (`scripts/check-oauth-clients.ts`, docs/MCP.md §21, "Which clients"). It
    prints what it finds and never fails the deploy. A `WARNING` line means claude.ai or
