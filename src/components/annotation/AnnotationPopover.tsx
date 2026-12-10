@@ -129,15 +129,26 @@ export default function AnnotationPopover({
     });
   }
 
-  function handleAddToLink() {
-    if (!onAddToLink) return;
+  // Success clears the selection upstream, which unmounts this popover; an
+  // error keeps it open with the message in the shared error slot. A throw
+  // (a lost connection, an expired session) is caught into that slot too: one
+  // left to escape an async transition goes to the nearest error boundary and
+  // replaces the reading view.
+  function runSelectionAction(action: () => Promise<string | null>) {
     setError(null);
     startTransition(async () => {
-      // Success clears the selection upstream, which unmounts this popover;
-      // an error keeps it open with the message in the shared error slot.
-      const message = await onAddToLink();
+      let message: string | null;
+      try {
+        message = await action();
+      } catch {
+        message = "That didn't reach the server; check that you're still signed in, and try again.";
+      }
       if (message) setError(message);
     });
+  }
+
+  function handleAddToLink() {
+    if (onAddToLink) runSelectionAction(onAddToLink);
   }
 
   // Fires once, on mount, for the marker-first surface. A ref rather than a
