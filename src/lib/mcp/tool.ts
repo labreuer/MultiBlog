@@ -32,6 +32,8 @@ export const TOOL_NAMES = [
   "create_link",
   "extend_link",
   "edit_link",
+  "highlight",
+  "unhighlight",
   "tag",
   "untag",
   "create_ref",

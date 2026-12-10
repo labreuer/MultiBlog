@@ -10,7 +10,9 @@ import { ApiError } from "./errors";
 //
 // - **It covers only the writes that add something**: create_doc, both
 //   upload routes, add_note, create_link, extend_link and edit_doc. Every
-//   other write changes nothing more when repeated, so a repeat simply runs.
+//   other write changes nothing more when repeated, so a repeat simply runs —
+//   highlight included, which answers a passage already highlighted with that
+//   highlight instead of a second (src/lib/highlight-write.ts).
 // - **The key is a hash of the operation and its canonical arguments**,
 //   unique under the token, or of a caller's own `idempotencyKey`, which is
 //   how a write is repeated on purpose — and a retry of *that* sends the same

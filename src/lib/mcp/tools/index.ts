@@ -8,6 +8,7 @@ import { manageTool } from "./manage";
 import { addNoteTool, editNoteTool } from "./annotations";
 import { createLinkTool, editLinkTool, extendLinkTool } from "./links";
 import { tagTool, untagTool } from "./tags";
+import { highlightTool, unhighlightTool } from "./highlights";
 import { renameFileTool } from "./files";
 import { createReferenceTool, findReferencesTool, updateReferenceTool } from "./references";
 
@@ -29,6 +30,8 @@ export const TOOLS: McpTool[] = [
   createLinkTool,
   extendLinkTool,
   editLinkTool,
+  highlightTool,
+  unhighlightTool,
   tagTool,
   untagTool,
   createReferenceTool,

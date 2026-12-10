@@ -156,6 +156,8 @@ test("every listed name fits claude.ai's limit, and every description and the in
       "multiblog_create_link",
       "multiblog_extend_link",
       "multiblog_edit_link",
+      "multiblog_highlight",
+      "multiblog_unhighlight",
       "multiblog_tag",
       "multiblog_untag",
       "multiblog_create_ref",

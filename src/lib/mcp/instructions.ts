@@ -30,7 +30,7 @@ export const SESSION_STEPS = [
   `**Read.** ${listedName("read")} takes any URL a hit gives. A long doc answers with its outline; read the sections you need, several reads at once. A doc hit's passage is one read with around set to a phrase from its snippet.`,
   `**Cite.** Name every source you use by its MultiBlog URL, as search and read give it.`,
   `**Write up**, when asked, with ${listedName("create_doc")}: the prompt quoted at the top, and each claim linked to the passage behind it.`,
-  `**Mark passages.** ${listedName("add_note")} leaves a note on a passage; ${listedName("create_link")} mints a link to one for a summary to cite, once ${listedName("read")} with include:["links"] shows there is none already.`,
+  `**Mark passages.** ${listedName("add_note")} leaves a note on a passage; ${listedName("create_link")} mints a link to one for a summary to cite, once ${listedName("read")} with include:["links"] shows there is none already; ${listedName("highlight")} marks passages for the person alone, what they still have to answer or come back to, say.`,
   `**Act on notes.** When you do what someone's note asks, reply to it with ${listedName("add_note")}: what was done, and a link.`,
 ];
 

@@ -65,11 +65,13 @@ export const readInput = z.strictObject({
   page: z.string().min(1).max(50).optional().describe("Every PDF sheet that has this printed page, its label."),
   entry: z.string().min(1).max(500).optional().describe("A PDF outline entry, by title: its pages' text."),
   include: z
-    .array(z.enum(["annotations", "links", "comments"]))
+    .array(z.enum(["annotations", "links", "highlights", "comments"]))
     .min(1)
-    .max(3)
+    .max(4)
     .optional()
-    .describe("What hangs off a doc or PDF (annotations, links into it) or a post (comments), each paged on its own."),
+    .describe(
+      "What hangs off a doc or PDF (annotations, links into it), a doc (the person's own highlights) or a post (comments), each paged on its own but highlights, which come whole.",
+    ),
   threads: threadsFilter.optional(),
   links: listPaging.optional().describe("Paging for include:[\"links\"]."),
   history: z.boolean().optional().describe("A comment's or annotation's earlier versions, as readers are shown them."),
