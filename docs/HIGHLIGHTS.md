@@ -1,0 +1,217 @@
+# Highlights — passages a person marks for themselves
+
+A **highlight** is a passage of a doc that one person has marked, for themselves alone: the
+parts of a design doc they still have to answer, say. They make one from a selection in the
+reading view, or ask Claude to make them, and mark each **Done** when it is dealt with. Nobody
+else sees one, and nothing is written into the doc.
+
+Highlights are on docs, which includes wiki pages: both render through `DocReadingView`
+(`src/app/doc/[slug]/doc-reading-view.tsx`). PDFs and the doc editor have none (below,
+"Not built").
+
+## The decisions
+
+- **A highlight is its owner's alone.** No role sees another person's, ADMIN included,
+  because a highlight claims nothing about the doc: it is a note to self.
+- **The owner is the person, also when one of their bots wrote it.** `highlight.owner_id`
+  is the person and `created_by_id` the account that made it, so "highlight what I still need
+  to answer", said to Claude, lands on the account that will answer. A bot's person is its
+  `works_for_user_id` (`highlightOwnerOf`, `src/lib/highlight-write.ts`). The reading view
+  says "by Claude" beside one a bot made.
+- **Done deletes.** A highlight is hard-deleted when it is done, and nothing keeps a
+  history of highlights. One layer, and no sets: a highlight has an optional note saying
+  why it is there, and nothing else to group it by.
+- **Nothing goes in the ydoc.** The anchor is COLLAB.md §2b's offsets against a version
+  stamp, in a row of its own, re-found in the live text by the reading view's highlight
+  plugin. A mark would be a write into a document the reader may not be able to edit, and
+  everyone would see it.
+
+## Schema
+
+Migration `20261210183058_highlights`, two tables:
+
+- **`highlight`**: `owner_id` (`ON DELETE CASCADE`), `created_by_id` (nullable,
+  `ON DELETE SET NULL`), `note`, `color`, `created_at`. `highlight_note_not_blank_check`: a
+  note is null or has text in it. The writer stores whitespace as null
+  (`normalizeHighlightNote`, `src/lib/highlight-note.ts`) and refuses one over 1,000
+  characters rather than cutting it. `highlight_color_check`: a color is one of the three
+  forms "Color" names.
+- **`highlight_anchor`**: the §20b anchor row shape (PLAN.md §20a/§20b; CLAUDE.md's "One
+  anchor row shape, per-consumer tables") under `highlight_id`, which is unique: a highlight
+  is one passage. Every target leg is there, as on the other anchor tables; only `doc_id`
+  with a `DOC_RANGE` selector is written. Its CHECKs:
+  - `_one_target_check` and `_selector_columns_check`, as on every anchor table, and
+    `_file_version_check` (docs/PDF.md §13), inert until a PDF highlight is written;
+  - `_has_passage_check`: `selector_kind` is never null, since a highlight of a whole
+    object would paint nothing anywhere;
+  - `_doc_range_stamp_check`: a `DOC_RANGE` row carries its `ydoc_update_id`, the version
+    its offsets are in.
+
+**A highlight goes with its anchor.** The target FKs cascade to `highlight_anchor` alone, so
+deleting a doc (or a post, file, annotation or comment) would leave its `highlight` row with
+no passage, shown nowhere and never Done. The trigger `highlight_anchor_delete_highlight`
+deletes the parent after its anchor, whatever deleted it: a cascade, a script or raw SQL.
+
+`scripts/integrity/check-annotation-anchors.ts` verifies every `highlight_anchor` row as it
+does the other anchor tables': replay the doc to the stamp, and `textBetween(from, to)` is
+`quoted_text`. It also reports a `highlight` with no anchor row as an error
+(`highlight-orphan`), which the trigger missing or bypassed would leave.
+
+## Writing one
+
+One write layer, `src/lib/highlight-write.ts`, taking an `Actor` (CLAUDE.md's shared-write
+invariant), with two front doors: the reading view's server actions
+(`src/app/actions/highlights.ts`) and the MCP tools (below).
+
+- **The gate is reading the doc**, a link part's rule (`assertMayHighlightDoc` asks
+  `canUserLinkTarget`): pointing at a passage claims nothing about it. It runs before any
+  capture, so a refusal can't be told apart by whether a quote was found. MCP's door asks it
+  through `readableDoc`, which resolves the doc only for a reader.
+- **Capture is the link part's**, and the row is every anchor table's
+  (`docRangeAnchorColumns`, `src/lib/anchors/capture.ts`). From the reading view, the
+  selection's offsets go through `captureAnchorInYdoc` at a stamp from
+  `src/lib/capture-stamp.ts`, shared with `addAnchoredLinkPart`: the version a scrubbed view
+  shows when it is scrubbed (`scrubbedCaptureStamp`, honoured only for a viewer who may see
+  the doc's history and then only when it is in the log, so an id sent by anyone else is
+  ignored alike), and otherwise the live version `atVersion` names (`resolveCaptureStamp`).
+  From MCP, a quote goes through `anchorInDoc` (MCP.md §7), with one `DocAnchorStates` per
+  call, so fifty passages at one version rebuild the doc once. Either way the stored quote is
+  this server's own `textBetween` at the stamp, never the client's.
+- **A passage already highlighted is answered, not repeated.** `createHighlights` matches
+  the owner, doc, offsets and version stamp, and answers the highlight already there (MCP
+  marks it `existing: true`) with its note left as it was. So a retry or a second click on
+  Highlight makes no duplicate, and a passage marked Done can be marked again at once, which
+  is why `highlight` takes no day-long `onceWithin` (MCP.md §4). The match is exact: the same
+  words measured at another version are a second highlight. The check and the insert sit
+  under an advisory lock per owner and doc, so two concurrent calls can't both miss.
+- **Every other write is scoped to the owner by its `where`**: `removeHighlights`,
+  `clearHighlightsInDoc`, `setHighlightNote`. An id that isn't the owner's is passed over as
+  one that doesn't exist.
+- **The reading view removes by id, never "all in the doc".** Done sends one id, and Clear
+  all sends the list it showed, so a highlight Claude made since the page loaded, which the
+  person never saw, is not deleted with the rest. `clearHighlightsInDoc` is MCP's `all`
+  alone, which the person asks for in words.
+- **A chip's label in a stored quote is refreshed** like every other anchor table's:
+  `highlight_anchor` is in `SELECTOR_TABLES` (`src/lib/entity-chips/refresh.ts`).
+- **Nothing revalidates.** The reading routes are per-request dynamic, and the surface keeps
+  its own list, updated from each action's answer.
+
+## Reading them
+
+`highlightsInDoc(ownerId, docId)` (`src/lib/highlight-data.ts`) is the one read, for both
+front doors. It takes an owner, never a viewer: the caller has run the doc's gate and decided
+whose highlights these are, so nothing in it checks again (`TagChips`' stance). Its
+`HighlightView` is BigInt-free, since it crosses into client props.
+
+## The reading view
+
+- **`HighlightsProvider`** (`src/components/highlights/highlights-context.tsx`) holds the
+  viewer's highlights on the doc being read, seeded by `DocReadingView`, which loads them for
+  `user.id`: a session is always a person. The provider is keyed on the doc, so a navigation
+  between docs starts afresh. Three things read it: the reading body, the popover and the
+  byline's menu.
+- **Painting.** `DocReadingBody` adds the highlights to the anchor list
+  `AnnotationHighlight` already tracks, as `kind: "highlight"`
+  (`highlightAnchorInputs`, `src/lib/annotation-highlight-extension.ts`): one plugin state and
+  one per-transaction re-resolve for annotations, link parts and highlights alike, with
+  highlights in their own range map (`getHighlightRanges`) and data attribute
+  (`data-highlight-ids`). The class is `doc-highlight`, painted in
+  `DocReadingBody.module.css` as a full-height wash, drawn with `background-image` in each
+  highlight's translucent color ("Color", below). An annotation's or a link part's tint lies under it, so
+  the translucency is what lets the tint mix in rather than be covered. Those tints are set
+  with the `background` shorthand, which resets `background-image`, at up to (0,3,0)
+  (`prose.module.css`), so the wash sets only the longhand, at (0,4,0) through the live
+  body's own class (`.liveBody`) and the span's `data-highlight-ids`: it wins whatever order
+  the stylesheets load in. Highlights are excluded from the annotation tint's color vote for
+  the same reason links are.
+- **Selecting.** The selection popover (`AnnotationPopover`) has **Highlight** beside
+  Annotate and Add to link (`onHighlight`), on the reading view only.
+- **Clicking.** `HighlightClick` (`src/lib/highlight-click-extension.ts`) comes after
+  `AnnotationClick`, so a span that is both jumps to the annotation's card. A click on a
+  highlight dispatches `highlight-hit` on the editor's DOM, and `DocReadingBody` opens
+  `HighlightPopover` for it. An event rather than a callback option, because the reading
+  editor is built once, and a callback would have to reach the surface's current state through
+  a ref. The popover shows the note (Add note / Edit note), who made it when that wasn't the
+  viewer, and **Done**. floating-ui places it against the highlight's first span, found by id
+  on every measure rather than held, since the live tap replaces the article's DOM on each
+  remote update.
+- **The byline's menu**, `HighlightsMenu` ("Highlights (n)", only when there are any), lists
+  each by its quote, in the order they sit in the text, then those whose passage is gone
+  ("Passage not found"), which nothing else on the page can show. A quote scrolls to its
+  passage and opens its popover. Each item has its own Done. The head has **Show in text**,
+  which hides the wash and stands the click down through `data-highlights-hidden` on the body
+  (a per-visit choice, in no storage), and **Clear all**, with a confirmation in the panel
+  rather than a browser dialog.
+- **Positions.** The order and the lost ones come from `getHighlightRanges`, which
+  `DocReadingBody` reports after each anchor push and content push. It doesn't report while
+  the scrub bar shows an earlier version, where a highlight missing from that version is not
+  lost.
+- **Back from a scrub.** An earlier version may hold none of a passage the live text has, so
+  the scrub detaches it, and a doc's detached anchor is never retried on a content push. The
+  first content push back at the live end therefore pushes the anchor list again, which is
+  the retry that rule waits for. It covers annotations and link parts alike.
+- **A throw is an inline message.** An action that throws (a lost connection, an expired
+  session) inside an async transition would reach the nearest error boundary and replace the
+  reading view, losing a note being written. So the context's `add` and `editNote`, and the
+  selection popover's shared runner, catch it and say so where the error would have gone.
+
+## Color
+
+A highlight has a color. In the reading view it is chosen in the highlight's popover and
+nowhere else: the selection's **Highlight** button offers no choice, so marking stays one
+click. Over MCP, `highlight` takes one per passage (below, "MCP").
+
+- **Stored as the color, in one of three forms** (`src/lib/highlight-color.ts`, held to them
+  by `highlight_color_check`): **null for the yellow**, which a highlight Claude makes has
+  unless it is given another; a **preset's name**, `green`, `blue` or `pink`; or **`#rrggbb`** from the picker, in
+  lower case. A preset paints with its token in `globals.css` (`--highlight`,
+  `--highlight-green`, `--highlight-blue`, `--highlight-pink`), each with a light and a dark
+  value at the yellow's weight. A picked color is washed to the same weight by
+  `color-mix()` at `--highlight-custom-strength`.
+- **The paint is worked out, never stored.** `highlightPaint` builds the CSS from a stored
+  value it parses again, and anything that doesn't parse paints yellow, so nothing but a token
+  or a `color-mix()` of a checked hex reaches a `style`.
+- **One layer per highlight.** The plugin sets `--highlight-paint` on each span to a
+  `linear-gradient` per highlight covering it, and the CSS draws that as the span's
+  `background-image`. Two highlights over one passage mix their colors rather than one
+  hiding the other, as an annotation's tint mixes under them.
+- **The popover's swatches** are the four presets, then each picked color already on this
+  doc's highlights, each once, then **+**, the browser's own picker, which saves on its
+  `change` (a color settled on), not on every step of a drag. The byline's menu shows each
+  quote in its highlight's wash.
+- **A new highlight takes the color this tab last picked**, kept in session storage
+  (`multiblog:highlight-color`): across the tab's reloads and docs, and gone with it.
+  Picking a color in a popover is what sets it; a storage that throws or holds junk means
+  yellow. The server parses it again and stores yellow for anything else, since this is a
+  convenience rather than a request to refuse.
+- **A passage already highlighted keeps its color** when it is highlighted again from the
+  reading view (`createHighlights`, "Writing one"). Over MCP a color given is set on it:
+  that is how Claude recolors one, and setting the same color twice is still one change.
+
+## MCP
+
+| Tool | Scope | Does |
+|---|---|---|
+| `highlight` | write | Highlights passages of a doc for the person, each by quote or by `start`/`end` at the read's `version`, with an optional `note` and `color`. Every passage is checked before anything is written; one already highlighted comes back with `existing: true`, recolored when a `color` is given. |
+| `unhighlight` | write | Removes the person's highlights from a doc, by the ids a read gives or `all: true`. Only ids in the doc named. |
+
+`read` takes `include: ["highlights"]` on a doc: the person's highlights there, whole rather
+than paged, each with its `id`, quote, note, `color` (absent for the yellow), who made it when
+that wasn't the person, and where it sits in the doc as read (its blocks and heading, or
+`lost`), placed by the links reader's `placeDocPart`. On a PDF it is refused.
+
+`unhighlight` and not `remove_highlight`, because a listed name is at most 21 characters
+(MCP.md §21, "The names"), and it pairs with `tag`/`untag`. Neither tool forces a prompt: a
+highlight is cheap to make again, and it is the person's own.
+
+## Not built
+
+- **PDFs.** The anchor table carries the file legs and the version CHECK. A PDF highlight
+  would be a `PDF_TEXT` row captured as a link part's is (`capturePdfTextAnchor`) and drawn
+  by the anno-layer as a variant of its own.
+- **The doc editor.** `CollabEditorBody` runs the same highlight plugin, so painting there
+  is a matter of handing it the list; what's missing is the editor's own popover and menu.
+- **Live delivery.** A highlight Claude makes while the doc is open appears on the next
+  load. The page has no channel for it, and a reload is cheap.
+- **A list across docs** ("everything I still have to answer"). `highlight.owner_id` is
+  indexed for it.

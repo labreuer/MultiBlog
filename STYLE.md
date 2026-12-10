@@ -140,6 +140,9 @@ value that two systems depend on invites drift.
 | `--warning` / `--warning-text` | `#d4a017` / `#8a6d00` | `#e0b13a` / `#e5c351` | Warning border / warning text | row-status "saving" border / `CommentsTable`'s Pending status text — separate tokens because `#d4a017` alone fails AA as text |
 | `--danger` | `#cc0000` | `#ff6b6b` | Danger/delete action | soft-delete controls, `CommentsTable`'s Spam status, diff deletions |
 | `--error` | `crimson` | `#ff7b7b` | Form validation error text | every form's error paragraph |
+| `--highlight` | `rgb(255 225 0 / 45%)` | `rgb(220 190 0 / 35%)` | A highlight's wash, and the default of its four presets: translucent and drawn as a background image, so an annotation's tint beneath mixes in | `highlight-color.ts`'s presets, painted in `DocReadingBody.module.css` `.doc-highlight` (docs/HIGHLIGHTS.md, "Color") |
+| `--highlight-green` / `--highlight-blue` / `--highlight-pink` | `rgb(110 215 80 / 42%)` / `rgb(90 180 255 / 40%)` / `rgb(255 120 195 / 40%)` | `rgb(90 190 70 / 35%)` / `rgb(70 150 235 / 40%)` / `rgb(235 95 175 / 38%)` | The other highlight presets, at the yellow's weight | as `--highlight` |
+| `--highlight-custom-strength` | 45% | 38%, via `--dark` | How much of a picked highlight color its wash takes, in a `color-mix()` | `highlightPaint` (`src/lib/highlight-color.ts`) |
 | `--fill-success` / `--fill-warning` / `--fill-danger` | `#d4f5d4` / `#faf3c0` / `#f8d4d4` | dark-tinted equivalents | Moderation action fills, diff insertion/deletion backgrounds | `CommentsTable.module.css` `.approve`/`.pend`/`.spam`, `history/[eventId]/page.tsx` |
 | `--shadow-color` | `rgba(0,0,0,.15)` | `rgba(0,0,0,.6)` | Popover box-shadow | every fixed-position popover |
 | `--on-author-color` | `#ffffff` (both) | | Text/glyph on a solid `User.color` fill | quote-indicator badge, `Avatar`'s initials fallback, collab-caret name label — scheme-independent on purpose |

@@ -743,6 +743,18 @@ viewer's one such door, asking where a passage its page doesn't hold is instead
 (`locateFragmentMisses`), answers a file the viewer can't read as one that holds none of the
 passages.
 
+## Highlights (docs/HIGHLIGHTS.md)
+
+| Action | Who | Enforced in |
+|---|---|---|
+| Highlight a passage of a doc | Whoever may read the doc; a bot by its own reads | `assertMayHighlightDoc` in `src/lib/highlight-write.ts` |
+| See a highlight | Its owner alone: the person who made it, or whose bot did. No role, ADMIN included | `highlightsInDoc(ownerId, …)`, called for the session's person or a bot's (`highlightOwnerOf`) |
+| Mark one Done, clear a doc's, edit its note or color | Its owner, or one of the owner's bots | the owner in each write's `where`, `src/lib/highlight-write.ts` |
+
+A highlight claims nothing about the doc, so nothing about the doc decides who sees it; only
+reading the doc decides who may make one. A person who loses read access keeps their rows but
+no longer reaches the page that shows them.
+
 ## API tokens (docs/MCP.md §3, §21)
 
 A token acts as its account, with that account's current role, **intersected with its
@@ -839,7 +851,8 @@ rules take more away:
 
 - **The reads** are `search`, `read`, `find_users`, `find_tags`, `find_refs` and
   `download`; **the writes** `upload`, `create_doc`, `edit_doc`, `add_note`, `edit_note`,
-  `create_link`, `extend_link`, `tag`, `untag`, `create_ref` and `update_ref`. A token acts
+  `create_link`, `extend_link`, `highlight`, `unhighlight`, `tag`, `untag`, `create_ref` and
+  `update_ref`. A token acts
   with its account's role, so `create_ref` adds a work and `update_ref` corrects one or ties it
   to a PDF it may read only for an AUTHOR or above, as in the UI (`canWriteReferences`, `src/lib/reference-write.ts`).
   `update_ref` refuses a deleted work rather than restoring it: a person deleted it.

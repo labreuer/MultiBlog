@@ -296,8 +296,12 @@ travels, buys nothing over an HTTPS bearer token here and is not adopted.
   - **It covers only the writes that add something**: `create_doc`, both upload routes,
     `add_note`, `create_link`, `extend_link`, and `edit_doc`, whose appends and insertions
     add text. Every other write changes nothing more when repeated (`tag`, `untag`,
-    `rename_file`, `edit_link`, `edit_note`, `manage`), so a repeat of one simply runs:
-    tag, untag and tag again leaves the tag on.
+    `rename_file`, `edit_link`, `edit_note`, `manage`, `highlight`, `unhighlight`), so a
+    repeat of one simply runs: tag, untag and tag again leaves the tag on. `highlight` adds
+    rows and is still in this list, because a passage already highlighted at the same
+    version is answered with that highlight and `existing: true` rather than written again
+    ([HIGHLIGHTS.md](HIGHLIGHTS.md), "Writing one"); a day-long refusal would stop a
+    passage marked Done being marked again.
   - **Each covered write is a row in `api_write`**, under its token and a key (the schema
     below).
   - **The key is a hash of the operation and its canonical arguments**, unique under the
@@ -2220,7 +2224,7 @@ comment's writer and the post's moderators. So a hit never leads to `not_found`.
 | Tool | Scope | Does |
 |---|---|---|
 | `search` | read | Search, and filtered listing, across kinds; `within` one doc ranks its sections, within one PDF its pages; `tags`, `authors`, `mentions`, `cites`, `cited_title`, `cited_author`, dates, `exact` (§14) |
-| `read` | read | Any MultiBlog URL (below): whole, as its outline, as a range or `around` a quote; changes `since` a version, on a doc the actor can edit; and `include` for what hangs off the object, each list paged on its own, threads filtered under `threads` (§6, §9, §10) |
+| `read` | read | Any MultiBlog URL (below): whole, as its outline, as a range or `around` a quote; changes `since` a version, on a doc the actor can edit; and `include` for what hangs off the object, each list paged on its own but a doc's highlights, threads filtered under `threads` (§6, §9, §10; [HIGHLIGHTS.md](HIGHLIGHTS.md)) |
 | `find_users` | read | Byline-eligible users by name or slug, or one by exact email (§12) |
 | `find_tags` | read | Tag terms by name (§11) |
 | `find_refs` | read | Works in the reference library by key, title, author or year, or one by its DOI or ISBN, each with its PDF where the account may read it ([CITATIONS.md](CITATIONS.md)) |
@@ -2234,6 +2238,7 @@ comment's writer and the post's moderators. So a hit never leads to `not_found`.
 | `create_link` | write | One or more minted links, their parts anchored by quote (§10) |
 | `extend_link` | write | More parts on a minted link, anchored by quote (§10) |
 | `edit_link` | write | A link's name; removing and reordering its parts (§10) |
+| `highlight` · `unhighlight` | write | Passages of a doc highlighted for the person alone, by quote, each with an optional note and color (one already there is recolored); removing them by id or all at once ([HIGHLIGHTS.md](HIGHLIGHTS.md), "MCP") |
 | `tag` · `untag` | write | Apply a term, minting it when it is new, to anything but a published or scheduled post; remove one's own assignment, or anyone's as ADMIN/EDITOR (§11) |
 | `create_ref` | write | A work added to the reference library from its CSL-JSON record, with its PDF as `file` if given; `duplicate`, with the key to cite, for one the library holds by DOI or ISBN ([CITATIONS.md](CITATIONS.md)) |
 | `update_ref` | write | A work's record replaced whole, by its key, its PDF tied as `file` or untied by `null`, or both in one write: its key, abbreviation and citations kept and the citations relabelled, and a PDF it replaces named as `replacedPdf`; `duplicate` for a DOI or ISBN another work holds, `invalid` for a file that isn't a PDF, and `conflict` for a deleted work, never restored ([CITATIONS.md](CITATIONS.md), "MCP" and "Replacing a record") |

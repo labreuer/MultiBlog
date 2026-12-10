@@ -5158,3 +5158,9 @@ again when its token's last read is five minutes old, so a deletion or demotion 
 browser already signed in within five minutes, instead of at its next `/dashboard` visit.
 **What is built: [src/app/sign-in/NOTES.md](src/app/sign-in/NOTES.md), "The session is a JWT,
 and reads its account again every five minutes".**
+
+## 40. Highlights
+
+Planned and built 2026-12-10: passages a person marks for themselves on a doc or wiki page,
+seen by no one else, made in the reading view or by Claude, and marked Done. **What is built:
+[docs/HIGHLIGHTS.md](docs/HIGHLIGHTS.md).**
