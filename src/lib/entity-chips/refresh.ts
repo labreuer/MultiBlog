@@ -170,8 +170,8 @@ async function refreshComment(commentId: string): Promise<boolean> {
   return written > 0;
 }
 
-/** The three anchor tables that keep a chip record inside their `selector` (src/lib/anchors/selector.ts). */
-const SELECTOR_TABLES = ["tag_anchor", "anchored_link_anchor", "comment_quote_anchor"] as const;
+/** The anchor tables that keep a chip record inside their `selector` (src/lib/anchors/selector.ts). */
+const SELECTOR_TABLES = ["tag_anchor", "anchored_link_anchor", "comment_quote_anchor", "highlight_anchor"] as const;
 
 /** The chip records of every anchor into one body, a doc's, a note's or a comment's, relabelled as that body reads now. */
 async function refreshAnchorsInto(target: AnchoredBody): Promise<number> {

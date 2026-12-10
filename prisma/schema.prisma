@@ -222,6 +222,8 @@ model User {
   tagAssignmentDeletions TagAssignment[]          @relation("TagAssignmentDeletedBy")
   anchoredLinksCreated   AnchoredLink[]           @relation("AnchoredLinkCreatedBy")
   anchoredLinkDeletions  AnchoredLink[]           @relation("AnchoredLinkDeletedBy")
+  highlightsOwned        Highlight[]              @relation("HighlightOwner")
+  highlightsCreated      Highlight[]              @relation("HighlightCreatedBy")
   apiTokens              ApiToken[]               @relation("ApiTokenUser")
   apiTokensIssued        ApiToken[]               @relation("ApiTokenCreatedBy")
   worksFor               User?                    @relation("UserWorksFor", fields: [worksForUserId], references: [id], onDelete: SetNull)
@@ -498,6 +500,7 @@ model Post {
   slugHistory         PostSlugHistory[]
   tagAnchors          TagAnchor[]            @relation("TagAnchorPost")
   anchoredLinkAnchors AnchoredLinkAnchor[]   @relation("AnchoredLinkAnchorPost")
+  highlightAnchors    HighlightAnchor[]      @relation("HighlightAnchorPost")
   commentQuoteAnchors CommentQuoteAnchor[]   @relation("CommentQuoteAnchorPost")
   activity            PostActivity?
   metrics             PostMetrics?
@@ -645,6 +648,7 @@ model PostPublicationEvent {
   // ability to re-derive, not the row that pointed at it.
   tagAnchors          TagAnchor[]          @relation("TagAnchorEvent")
   anchoredLinkAnchors AnchoredLinkAnchor[] @relation("AnchoredLinkAnchorEvent")
+  highlightAnchors    HighlightAnchor[]    @relation("HighlightAnchorEvent")
   commentQuoteAnchors CommentQuoteAnchor[] @relation("CommentQuoteAnchorEvent")
 
   @@index([postId, createdAt])
@@ -838,6 +842,7 @@ model Comment {
   quotedByAnchors     CommentQuoteAnchor[] @relation("CommentQuoteAnchorTargetComment")
   tagAnchors          TagAnchor[]          @relation("TagAnchorComment")
   anchoredLinkAnchors AnchoredLinkAnchor[] @relation("AnchoredLinkAnchorComment")
+  highlightAnchors    HighlightAnchor[]    @relation("HighlightAnchorComment")
   // docs/ENTITY_CHIPS.md, "Planned: chips in comments" — the chips in this
   // comment's body while it is APPROVED, kept by triggers.
   mentions            Mention[]
@@ -1083,6 +1088,7 @@ model Doc {
   tagSummary          DocTagSummary?
   tagAnchors          TagAnchor[]            @relation("TagAnchorDoc")
   anchoredLinkAnchors AnchoredLinkAnchor[]   @relation("AnchoredLinkAnchorDoc")
+  highlightAnchors    HighlightAnchor[]      @relation("HighlightAnchorDoc")
   commentQuoteAnchors CommentQuoteAnchor[]   @relation("CommentQuoteAnchorDoc")
   forkedFrom          Doc?                   @relation("DocFork", fields: [forkedFromDocId], references: [id], onDelete: SetNull)
   forks               Doc[]                  @relation("DocFork")
@@ -1421,6 +1427,7 @@ model Annotation {
   // until PR 2 moves them onto `annotation_anchor` (§20e).
   tagAnchors          TagAnchor[]          @relation("TagAnchorAnnotation")
   anchoredLinkAnchors AnchoredLinkAnchor[] @relation("AnchoredLinkAnchorAnnotation")
+  highlightAnchors    HighlightAnchor[]    @relation("HighlightAnchorAnnotation")
   commentQuoteAnchors CommentQuoteAnchor[] @relation("CommentQuoteAnchorAnnotation")
   moves               FileAnchorMove[]
   mentions            Mention[]
@@ -1586,6 +1593,7 @@ model StoredFile {
   tagSummary          FileTagSummary?
   tagAnchors          TagAnchor[]          @relation("TagAnchorFile")
   anchoredLinkAnchors AnchoredLinkAnchor[] @relation("AnchoredLinkAnchorFile")
+  highlightAnchors    HighlightAnchor[]    @relation("HighlightAnchorFile")
   commentQuoteAnchors CommentQuoteAnchor[] @relation("CommentQuoteAnchorFile")
   createdBy           User?                @relation("FileCreatedBy", fields: [createdByUserId], references: [id])
   updatedBy           User?                @relation("FileUpdatedBy", fields: [updatedByUserId], references: [id])
@@ -1688,6 +1696,7 @@ model FileVersion {
   annotations         Annotation[]
   tagAnchors          TagAnchor[]
   anchoredLinkAnchors AnchoredLinkAnchor[]
+  highlightAnchors    HighlightAnchor[]
   commentQuoteAnchors CommentQuoteAnchor[]
   movesFrom           FileAnchorMove[]     @relation("FileAnchorMoveFrom")
   movesTo             FileAnchorMove[]     @relation("FileAnchorMoveTo")
@@ -2243,6 +2252,75 @@ model AnchoredLinkAnchor {
   @@index([targetAnnotationId])
   @@index([targetCommentId])
   @@map("anchored_link_anchor")
+}
+
+// docs/HIGHLIGHTS.md — a passage one person has marked for themselves, seen
+// by no one else. `owner_id` is whose it is: the person, also when one of
+// their bots wrote it (`created_by_id`), so "highlight what I still need to
+// answer" lands on the account that will answer. Hard-delete only: Done
+// removes the row, and nothing keeps a history of highlights.
+model Highlight {
+  id          String   @id @default(cuid())
+  ownerId     String   @map("owner_id")
+  /// The person or bot that made it; null once that account is hard-deleted.
+  createdById String?  @map("created_by_id")
+  /// Why it is highlighted, in the writer's words. Null or non-blank (a CHECK).
+  note        String?
+  /// Null for the yellow, a preset's name, or `#rrggbb` (a CHECK; src/lib/highlight-color.ts).
+  color       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  owner     User             @relation("HighlightOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  createdBy User?            @relation("HighlightCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  anchor    HighlightAnchor?
+
+  @@index([ownerId])
+  @@map("highlight")
+}
+
+// The §20b anchor row shape under `highlight_id`, as `AnchoredLinkAnchor`
+// above has it under `link_id` — read `TagAnchor` for the arc, the CHECKs,
+// the trust rule on `quoted_text` and the stamp. One anchor per highlight
+// (`highlight_id` is unique): a highlight is one passage. Only `doc_id` +
+// `DOC_RANGE` rows are written; the other legs ship inert, as on the other
+// anchor tables.
+model HighlightAnchor {
+  id          String @id @default(cuid())
+  highlightId String @unique @map("highlight_id")
+
+  // The object arc — exactly one non-null (CHECK in the migration).
+  docId              String? @map("doc_id")
+  postId             String? @map("post_id")
+  fileId             String? @map("file_id")
+  fileVersionId      String? @map("file_version_id")
+  targetAnnotationId String? @map("target_annotation_id")
+  targetCommentId    String? @map("target_comment_id")
+
+  selectorKind SelectorKind? @map("selector_kind")
+  anchorFrom   Int?          @map("anchor_from")
+  anchorTo     Int?          @map("anchor_to")
+  quotedText   String        @default("") @map("quoted_text")
+  selector     Json?
+
+  ydocUpdateId    BigInt? @map("ydoc_update_id")
+  anchoredEventId String? @map("anchored_event_id")
+
+  highlight        Highlight             @relation(fields: [highlightId], references: [id], onDelete: Cascade)
+  doc              Doc?                  @relation("HighlightAnchorDoc", fields: [docId], references: [id], onDelete: Cascade)
+  post             Post?                 @relation("HighlightAnchorPost", fields: [postId], references: [id], onDelete: Cascade)
+  file             StoredFile?           @relation("HighlightAnchorFile", fields: [fileId], references: [id], onDelete: Cascade)
+  fileVersion      FileVersion?          @relation(fields: [fileVersionId, fileId], references: [id, fileId], onDelete: NoAction, onUpdate: NoAction)
+  targetAnnotation Annotation?           @relation("HighlightAnchorAnnotation", fields: [targetAnnotationId], references: [id], onDelete: Cascade)
+  targetComment    Comment?              @relation("HighlightAnchorComment", fields: [targetCommentId], references: [id], onDelete: Cascade)
+  anchoredEvent    PostPublicationEvent? @relation("HighlightAnchorEvent", fields: [anchoredEventId], references: [id], onDelete: SetNull)
+
+  @@index([docId])
+  @@index([postId])
+  @@index([fileId])
+  @@index([fileVersionId])
+  @@index([targetAnnotationId])
+  @@index([targetCommentId])
+  @@map("highlight_anchor")
 }
 
 // A generic, standalone Yjs document store — PLAN.md §11. Keyed purely by the

@@ -70,7 +70,9 @@
 //      its chip last had there, until its target changes.
 //
 // AND, SINCE PLAN.md §20g, THE SAME INVARIANT OVER `tag_anchor` — AND, SINCE
-// docs/ANCHORED_LINKS.md, OVER `anchored_link_anchor`.
+// docs/ANCHORED_LINKS.md, OVER `anchored_link_anchor`, AND, SINCE
+// docs/HIGHLIGHTS.md, OVER `highlight_anchor` — plus `highlight-orphan`: a
+// `highlight` with no anchor row, which its delete trigger exists to prevent.
 //
 // The replay invariant is a **per-row property**, not an annotation-specific
 // one: "materialize the state the stamp names; textBetween(anchor_from,
@@ -535,14 +537,25 @@ async function main() {
   const linkWalk = await checkPartAnchors(
     await prisma.anchoredLinkAnchor.findMany({ where: docId ? { docId } : {}, select: PART_ANCHOR_SELECT }),
   );
+  const highlightWalk = await checkPartAnchors(
+    await prisma.highlightAnchor.findMany({ where: docId ? { docId } : {}, select: PART_ANCHOR_SELECT }),
+  );
+  // A highlight with no anchor row is one the trigger in migration
+  // 20261210183058_highlights should have deleted with it: it shows nowhere and
+  // can never be marked Done. Belongs to no doc, so it is looked for under --doc too.
+  const orphans = await prisma.highlight.findMany({ where: { anchor: { is: null } }, select: { id: true } });
+  for (const h of orphans) {
+    report("error", h.id, "highlight-orphan", "a highlight with no anchor row (the delete trigger is missing or was bypassed)");
+  }
 
   const errors = findings.filter((f) => f.level === "error");
   const warns = findings.filter((f) => f.level === "warn");
 
   console.log(
     `\nchecked ${checked} anchored annotation(s) of ${annotations.length} total, ` +
-      `${tagWalk.checked} part-anchored tag row(s) of ${tagWalk.total} total, and ` +
-      `${linkWalk.checked} anchored-link part(s) of ${linkWalk.total} total — ` +
+      `${tagWalk.checked} part-anchored tag row(s) of ${tagWalk.total} total, ` +
+      `${linkWalk.checked} anchored-link part(s) of ${linkWalk.total} total, and ` +
+      `${highlightWalk.checked} highlight(s) of ${highlightWalk.total} total — ` +
       `${errors.length} error(s), ${warns.length} warning(s)`,
   );
   for (const f of [...errors, ...warns]) {
