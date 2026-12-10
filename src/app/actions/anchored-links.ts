@@ -22,8 +22,7 @@ import { parseAnchorTargetKind, parseSelector, targetFromColumns, type AnchorSel
 import { captureAnchorInYdoc, capturePdfTextAnchor } from "@/lib/anchors/capture";
 import { docContentExtensions, pmDocContentSchema } from "@/lib/tiptap-schema";
 import { ydocIdForDoc } from "@/lib/ydoc-names";
-import { resolveUpdateIdForSnapshot } from "@/lib/ydoc-version";
-import { ydocStore } from "../../../server/ydoc-store";
+import { resolveCaptureStamp, scrubbedCaptureStamp } from "@/lib/capture-stamp";
 import { CaptureRefused, assertCaptureVersion, type CaptureClaim } from "@/lib/file-version-data";
 import { CAPTURE_RELOAD_MESSAGE, parseCaptureOrigin } from "@/lib/file-version";
 
@@ -146,30 +145,6 @@ async function getOrCreateOpenLink(userId: string): Promise<{ id: string; minted
 }
 
 /**
- * The coordinate system a doc part's offsets are about to be expressed in
- * (§20b: the stamp and the target live on the same row). The client's own
- * version wins when it sent one — it names what the linker was looking at —
- * with the log's tail as the fallback, exactly `postAnnotation`'s §13q
- * order. A failure to resolve the client's version degrades to the tail
- * rather than failing the add: `captureAnchorInYdoc` re-derives against
- * whatever is stamped, so the row stays self-consistent either way.
- *
- * Duplicated from the part-anchors branch's tags.ts on purpose
- * (docs/ANCHORED_LINKS.md Increment 0) — unify the two if that branch lands.
- */
-async function resolveCaptureStamp(ydocId: string, atVersion: string | undefined): Promise<bigint | null> {
-  if (atVersion) {
-    try {
-      const resolved = await resolveUpdateIdForSnapshot(ydocId, Buffer.from(atVersion, "base64"));
-      return resolved.updateId;
-    } catch (err) {
-      console.error(`[anchored-links] couldn't resolve the client's version for ${ydocId}:`, err);
-    }
-  }
-  return ydocStore.maxUpdateId(ydocId);
-}
-
-/**
  * The viewer's open link — the tray's list *and* what each reading surface
  * paints its own in-progress passages from. One read for both: the two
  * consumers share a client-side store (`open-link-store.ts`), so a second
@@ -257,6 +232,8 @@ export async function addAnchoredLinkPart(
   part: AnchoredLinkPartInput,
   /** PLAN.md §13q — the document version the range was measured against, base64; doc targets only. */
   atVersion?: string,
+  /** The `ydoc_update` id a scrubbed view was showing, when it was scrubbed (`scrubbedCaptureStamp`); doc targets only. */
+  scrubUpdateId?: string,
 ): Promise<{ error?: string }> {
   const session = await requireSignedIn();
 
@@ -295,7 +272,9 @@ export async function addAnchoredLinkPart(
     row = pdfPartRow(target.id, captured);
   } else {
     const ydocId = ydocIdForDoc(target.id);
-    const stamp = await resolveCaptureStamp(ydocId, atVersion);
+    const stamp =
+      (await scrubbedCaptureStamp(actorFromSessionUser(session.user), target.id, scrubUpdateId)) ??
+      (await resolveCaptureStamp(ydocId, atVersion));
     if (stamp === null) {
       // No update log at all — a doc whose ydoc was never seeded. Nothing
       // can verify a range into it.

@@ -284,6 +284,9 @@ export default function DocReadingBody({
               docId,
               { kind: "doc-range", from: pending.from, to: pending.to, quotedText: pending.quotedText },
               pending.atVersion ?? undefined,
+              // A scrubbed view's offsets are in the version it shows, not
+              // the live one `atVersion` names (scrubbedCaptureStamp).
+              scrubUpdateId ?? undefined,
             );
             if (result.error) return result.error;
             selection.clear();
