@@ -198,6 +198,11 @@ test.describe("the Actions menu and the Fork dialog (docs/FORKS.md \"The doc vie
 
       // Scrubbed back: the dialog names that version, read from the bar and not from ?at=.
       await scrubTo(page, 0);
+      // Let the bar's debounced ?at= write land first. Next's router follows a
+      // replaceState, and one arriving while the Fork action is in flight makes
+      // it refresh the page it is on instead of following the action's
+      // redirect, which a person, slower than the debounce, never meets.
+      await expect.poll(() => page.evaluate(() => new URL(window.location.href).searchParams.get("at"))).toBe(first);
       dialog = await openForkDialog(page);
       await expect(dialog.locator('[data-kind="fork-copies"]')).toContainText("as it was at");
       await expect(dialog.locator('input[name="revision"]')).toHaveValue(first);
