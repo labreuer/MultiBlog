@@ -13,8 +13,31 @@ import { Prisma } from "@/generated/prisma/client";
 import type { ChipRecord } from "./chips";
 import { captureAnchorInNode } from "./capture-node";
 import type { DocRangeSelector } from "./selector";
+import { targetToColumns } from "./target";
 
 export { captureAnchorInNode } from "./capture-node";
+
+/**
+ * A captured doc passage as every anchor table's columns hold it (§20b): the
+ * doc as the one target, the `DOC_RANGE` selector, and the stamp the offsets
+ * are in. One builder for every consumer, so a link part and a highlight can't
+ * come to store the same capture two ways.
+ */
+export function docRangeAnchorColumns(
+  docId: string,
+  captured: { from: number; to: number; quotedText: string; selector: DocRangeSelector },
+  stamp: bigint,
+) {
+  return {
+    ...targetToColumns({ kind: "doc", id: docId }),
+    selectorKind: "DOC_RANGE" as const,
+    anchorFrom: captured.from,
+    anchorTo: captured.to,
+    quotedText: captured.quotedText,
+    selector: captured.selector as unknown as Prisma.InputJsonValue,
+    ydocUpdateId: stamp,
+  };
+}
 
 /**
  * A chip record list as `annotation.anchor_chips` holds it: null for a

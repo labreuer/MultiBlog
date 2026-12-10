@@ -30,6 +30,9 @@ export function minuteOf(date: Date): string {
   return date.toISOString().slice(0, 16).replace("T", " ");
 }
 
+/** How much of a passage's quote a list carries (links into a doc, its highlights) or an answer echoes. */
+export const LISTED_QUOTE_CHARS = 200;
+
 /** `text` cut to about `max` characters on a word, with an ellipsis when cut. */
 export function clip(text: string, max: number): string {
   const collapsed = text.replace(/\s+/g, " ").trim();

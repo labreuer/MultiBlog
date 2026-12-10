@@ -8,6 +8,7 @@ import { normalizeLinkName } from "@/lib/anchored-link-name";
 import { LAST_PART_MESSAGE } from "@/lib/anchored-link-editing";
 import type { AnchorTarget, DocRangeSelector } from "@/lib/anchors";
 import { targetToColumns } from "@/lib/anchors";
+import { docRangeAnchorColumns } from "@/lib/anchors/capture";
 import type { PdfTarget } from "@/lib/pdf-anchor";
 import { ApiError, forbidden, invalid } from "@/lib/api/errors";
 import type { Actor } from "@/lib/actor";
@@ -54,15 +55,7 @@ export function docRangePartRow(
   captured: { from: number; to: number; quotedText: string; selector: DocRangeSelector },
   stamp: bigint,
 ): LinkPartRow {
-  return {
-    ...targetToColumns({ kind: "doc", id: docId }),
-    selectorKind: "DOC_RANGE",
-    anchorFrom: captured.from,
-    anchorTo: captured.to,
-    quotedText: captured.quotedText,
-    selector: captured.selector as unknown as Prisma.InputJsonValue,
-    ydocUpdateId: stamp,
-  };
+  return docRangeAnchorColumns(docId, captured, stamp);
 }
 
 /**

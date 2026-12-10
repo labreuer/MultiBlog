@@ -24,8 +24,8 @@ import { annotationAnchorName } from "@/lib/annotation-anchor-name";
 import { displayNameOf } from "@/lib/display-name";
 import { flattenForMatch } from "@/lib/comment-quote-match";
 import { contextOf, hasQuote, resolveQuote, type QuoteSpec } from "@/lib/quote-resolve";
-import { blocksOfRange, docBlocks, headingAbove } from "@/lib/doc-text";
-import { docLogTail, isDocVersion, loadDocStateAt } from "@/lib/doc-state";
+import { blocksOfRange, docBlocks, headingAbove, type DocBlock } from "@/lib/doc-text";
+import { docLogTail, isDocVersion, loadDocStateAt, type DocState } from "@/lib/doc-state";
 import { materializeYdocAt } from "@/lib/ydoc-snapshot";
 import { ydocIdForAnnotation } from "@/lib/ydoc-names";
 import { ApiError, ERROR_LIST_CAP, forbidden, invalid, notFound } from "@/lib/api/errors";
@@ -135,6 +135,41 @@ function findOne(
 export type QuoteInput = QuoteSpec & { version?: string; sheet?: number; page?: string };
 
 /**
+ * A doc's log tail, its versions and its states at them, each looked up or
+ * rebuilt once per call however many quotes name them (§7: one replay per
+ * doc and version, never one per part). A call that anchors several passages
+ * makes one and hands it to each `anchorInDoc`.
+ */
+export class DocAnchorStates {
+  private readonly tails = new Map<string, Promise<bigint | null>>();
+  private readonly versions = new Map<string, Promise<boolean>>();
+  private readonly states = new Map<string, Promise<{ state: Omit<DocState, "version">; blocks: DocBlock[] }>>();
+
+  tail(docId: string): Promise<bigint | null> {
+    let tail = this.tails.get(docId);
+    if (!tail) this.tails.set(docId, (tail = docLogTail(docId)));
+    return tail;
+  }
+
+  isVersion(docId: string, version: bigint): Promise<boolean> {
+    const key = `${docId}@${version}`;
+    let known = this.versions.get(key);
+    if (!known) this.versions.set(key, (known = isDocVersion(docId, version)));
+    return known;
+  }
+
+  at(docId: string, stamp: bigint): Promise<{ state: Omit<DocState, "version">; blocks: DocBlock[] }> {
+    const key = `${docId}@${stamp}`;
+    let built = this.states.get(key);
+    if (!built) {
+      built = loadDocStateAt(docId, stamp).then((state) => ({ state, blocks: docBlocks(state.node, state.chips.labels) }));
+      this.states.set(key, built);
+    }
+    return built;
+  }
+}
+
+/**
  * A root's anchor in a doc, measured at `version` (the tail by default): the
  * doc rebuilt there once, the quote found in it, and the anchor captured from
  * that same node — whose `textBetween` is what is stored, never the agent's
@@ -143,18 +178,18 @@ export type QuoteInput = QuoteSpec & { version?: string; sheet?: number; page?: 
 export async function anchorInDoc(
   docId: string,
   quote: QuoteInput,
+  states: DocAnchorStates = new DocAnchorStates(),
 ): Promise<{ stamp: bigint; from: number; to: number; quotedText: string; shown: string; selector: DocRangeSelector; chipsNow?: string[] }> {
-  const tail = await docLogTail(docId);
+  const tail = await states.tail(docId);
   if (tail === null) throw invalid("This doc has no history to anchor into yet.");
   let stamp = tail;
   if (quote.version !== undefined) {
     stamp = BigInt(quote.version);
-    if (stamp > tail || !(await isDocVersion(docId, stamp))) {
+    if (stamp > tail || !(await states.isVersion(docId, stamp))) {
       throw invalid("That version isn't in this doc's history; pass the version a read of this doc returned.");
     }
   }
-  const state = await loadDocStateAt(docId, stamp);
-  const blocks = docBlocks(state.node, state.chips.labels);
+  const { state, blocks } = await states.at(docId, stamp);
   const captured = findOne(state.node, state.chips, await withQuoteChips(quote), (from, to) => {
     const at = blocksOfRange(blocks, from, to);
     const heading = at ? headingAbove(blocks, at.from) : null;

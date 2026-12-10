@@ -10,7 +10,7 @@ import { displayNameOf } from "@/lib/display-name";
 import { viewerOf } from "@/lib/actor";
 import { notFound } from "@/lib/api/errors";
 import type { McpContext, ToolResult } from "../tool";
-import { clip, dayOf, decodeCursor, pageOf } from "../shape";
+import { clip, dayOf, decodeCursor, LISTED_QUOTE_CHARS, pageOf } from "../shape";
 import type { ReadArgs } from "./args";
 import { pdfLabels } from "./pdf-meta";
 
@@ -21,13 +21,10 @@ import { pdfLabels } from "./pdf-meta";
 // `anchoredLinkForViewer` gives its parts, each group filtered by its own
 // target's read rule and an unreadable group left out without a trace.
 
-/** How much of a part's quote a list of links into a target carries. */
-const QUOTE_CHARS = 200;
-
 type Where = { blocks?: string; heading?: string; lost?: true };
 
 /** Where a doc part resolves in the doc as read: its blocks and heading, or `lost` with its stored quote kept. */
-function placeDocPart(
+export function placeDocPart(
   state: DocState,
   part: { from: number | null; to: number | null; quotedText: string; selector: AnchoredLinkPart["selector"] },
 ): Where {
@@ -165,7 +162,7 @@ export async function linksInto(
         link: `/link/${part.linkId}`,
         ...(part.linkName ? { name: part.linkName } : {}),
         ...(part.linkParts > 1 ? { of: part.linkParts } : {}),
-        quote: clip(shownQuote(part), QUOTE_CHARS),
+        quote: clip(shownQuote(part), LISTED_QUOTE_CHARS),
         ...where,
       };
     }),
