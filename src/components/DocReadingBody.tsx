@@ -126,6 +126,17 @@ export default function DocReadingBody({
   const { setAwareness, getSocket, reportSignedOut } = useDocPresence();
   const marginNotes = useMarginNotes();
 
+  const scrubFrozenRef = useRef(scrubFrozen);
+  // Set while scrubbed, cleared by the first content push back at the live
+  // end, which re-pushes every anchor (below).
+  const repushAfterScrubRef = useRef(false);
+  // The anchor list that re-push sends, kept current below (`allAnchors`).
+  const allAnchorsRef = useRef<AnnotationAnchorInput[]>(annotationAnchors);
+  useEffect(() => {
+    scrubFrozenRef.current = scrubFrozen;
+    if (scrubFrozen) repushAfterScrubRef.current = true;
+  }, [scrubFrozen]);
+
   // Configured once, from the server's first answer, so the first painted
   // frame already has its highlights rather than acquiring them after an
   // effect. Every later change goes through the meta transaction below —
@@ -171,6 +182,16 @@ export default function DocReadingBody({
     onLiveUpdate,
     onSelectionUpdate: selection.capture,
     onContentPushed: (liveEditor) => {
+      // Back at the live end after a scrub: an earlier version can hold none
+      // of a passage that is in the live text, and a doc's detached anchor is
+      // never retried on a content push (annotation-highlight-extension.ts),
+      // so every annotation and link part the scrub detached would stay
+      // detached until the list next changed. A push of the same list is the
+      // retry that rule waits for, once, here.
+      if (repushAfterScrubRef.current && !scrubFrozenRef.current) {
+        repushAfterScrubRef.current = false;
+        setAnnotationAnchors(liveEditor.view, allAnchorsRef.current);
+      }
       selection.reresolve(liveEditor);
       // Content arrives here through setContent with `emitUpdate: false`, so
       // the editor's own "update" event never fires and the margin-notes
@@ -212,6 +233,9 @@ export default function DocReadingBody({
         : [...annotationAnchors, ...anchoredLinkAnchorInputs(openParts, "draft-link")],
     [annotationAnchors, openParts],
   );
+  useEffect(() => {
+    allAnchorsRef.current = allAnchors;
+  }, [allAnchors]);
 
   // Posting, deleting or replying re-renders this tree with a new anchor list
   // (router.refresh()); this is what gets it into the already-built editor.
