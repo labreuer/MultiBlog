@@ -1,0 +1,247 @@
+/* docs/HIGHLIGHTS.md — the popover a click on a highlight opens
+   (HighlightPopover.tsx) and the byline's list (HighlightsMenu.tsx). The
+   highlight's own paint is DocReadingBody.module.css's. */
+
+/* Fixed and placed by floating-ui, as AnnotationPopover's .popover is. */
+.popover {
+  position: fixed;
+  z-index: 20;
+  width: min(22rem, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 12px;
+  box-shadow: 0 2px 8px var(--shadow-color);
+  font-size: 0.95rem;
+}
+
+.note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.noNote,
+.by {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+/* The color row: a swatch is the highlight's wash on the surface, as it
+   would look in the text; the picked one is outlined. */
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.swatch {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  padding: 0;
+  cursor: pointer;
+}
+
+.swatch[aria-pressed="true"] {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+}
+
+.swatch:disabled {
+  cursor: default;
+}
+
+.pickSwatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-style: dashed;
+  color: var(--text-secondary);
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.pickSwatch:focus-within {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+/* The native input fills its swatch, invisibly: a click anywhere on the "+"
+   opens the browser's own picker. */
+.picker {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  border: none;
+  padding: 0;
+}
+
+.noteField {
+  width: 100%;
+  font: inherit;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--foreground);
+  resize: vertical;
+}
+
+/* The byline's menu: a <details> whose panel hangs off its summary, as
+   DocActionsMenu.module.css's does. */
+.menuWrap {
+  display: inline-block;
+  position: relative;
+  margin-left: 1rem;
+}
+
+.summary {
+  cursor: pointer;
+  list-style: none;
+  color: var(--link);
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+.panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 10;
+  width: min(26rem, calc(100vw - 32px));
+  max-height: min(28rem, 70vh);
+  overflow-y: auto;
+  margin-top: 4px;
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 4px 12px var(--shadow-color);
+  padding: 8px 0;
+  font-size: 0.9rem;
+}
+
+.panelHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 12px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.showToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.clearConfirm {
+  color: var(--text-secondary);
+}
+
+.linkButton {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--link);
+  cursor: pointer;
+}
+
+.list {
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.item:last-child {
+  border-bottom: none;
+}
+
+.itemText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quoteButton {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  color: var(--foreground);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.quoteButton:hover {
+  color: var(--link);
+}
+
+.lostQuote {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* The highlight's own wash on its quote, so the list shows each one's color;
+   the image is set inline from highlightLayer. */
+.quoteWash {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.itemNote {
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.itemMeta {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.doneButton {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+
+.doneButton:hover {
+  background: var(--surface-hover);
+}
+
+.error {
+  padding: 6px 12px 0;
+  color: var(--error);
+}

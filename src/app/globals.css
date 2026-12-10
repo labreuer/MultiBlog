@@ -54,6 +54,14 @@
   --fill-success: light-dark(#d4f5d4, #16351f);
   --fill-warning: light-dark(#faf3c0, #3a3316);
   --fill-danger: light-dark(#f8d4d4, #3d1a1a);
+  /* A highlighter's wash (docs/HIGHLIGHTS.md): translucent, and drawn as a
+     background image, so an annotation's tint beneath it mixes in rather than
+     being covered */
+  --highlight: light-dark(rgb(255 225 0 / 45%), rgb(220 190 0 / 35%));
+  /* The other presets, at the yellow's weight: a highlighter set */
+  --highlight-green: light-dark(rgb(110 215 80 / 42%), rgb(90 190 70 / 35%));
+  --highlight-blue: light-dark(rgb(90 180 255 / 40%), rgb(70 150 235 / 40%));
+  --highlight-pink: light-dark(rgb(255 120 195 / 40%), rgb(235 95 175 / 38%));
 
   /* misc */
   --shadow-color: light-dark(rgba(0, 0, 0, 0.15), rgba(0, 0, 0, 0.6));
@@ -71,6 +79,8 @@
   --anchor-tint: calc(26% + var(--dark) * 18%); /* 26% -> 44% */
   --anchor-tint-active: calc(45% + var(--dark) * 17%); /* 45% -> 62% */
   --anchor-tint-pulse: calc(60% + var(--dark) * 20%); /* 60% -> 80% */
+  /* How much of a picked highlight color its wash takes (highlight-color.ts) */
+  --highlight-custom-strength: calc(45% - var(--dark) * 7%); /* 45% -> 38% */
 }
 
 @media (prefers-color-scheme: dark) {
@@ -115,6 +125,10 @@
     --fill-success: #d4f5d4;
     --fill-warning: #faf3c0;
     --fill-danger: #f8d4d4;
+    --highlight: rgb(255 225 0 / 45%);
+    --highlight-green: rgb(110 215 80 / 42%);
+    --highlight-blue: rgb(90 180 255 / 40%);
+    --highlight-pink: rgb(255 120 195 / 40%);
     --shadow-color: rgba(0, 0, 0, 0.15);
     --shade-target: #000000;
   }

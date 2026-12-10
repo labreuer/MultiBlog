@@ -11,9 +11,19 @@ import { AnnotationClick } from "@/lib/annotation-click-extension";
 import {
   AnnotationHighlight,
   anchoredLinkAnchorInputs,
+  getHighlightRanges,
+  highlightAnchorInputs,
   setAnnotationAnchors,
   type AnnotationAnchorInput,
 } from "@/lib/annotation-highlight-extension";
+import {
+  HIGHLIGHT_HIT_EVENT,
+  HIGHLIGHTS_HIDDEN_ATTRIBUTE,
+  HighlightClick,
+  type HighlightHitDetail,
+} from "@/lib/highlight-click-extension";
+import { useHighlights } from "./highlights/highlights-context";
+import HighlightPopover from "./highlights/HighlightPopover";
 import { activatePseudoBordersForThread } from "@/lib/pseudo-border";
 import { flashHighlight } from "@/lib/flash-highlight";
 import { NEUTRAL_THREAD_COLOR } from "@/lib/author-colors";
@@ -96,6 +106,16 @@ function jumpToAnnotationEntry(ids: string[]) {
   });
 }
 
+// docs/HIGHLIGHTS.md — where each of the viewer's highlights sits now, for the
+// byline's list: its order, and which have lost their passage. Not while
+// scrubbed, where the body is an earlier version and a highlight missing from
+// it is not lost.
+function reportHighlightPositions(target: Editor, highlights: ReturnType<typeof useHighlights>, scrubbed: boolean) {
+  if (!highlights || scrubbed) return;
+  const positions = new Map<string, number>();
+  for (const [id, range] of getHighlightRanges(target.state)) positions.set(id, range.from);
+  highlights.reportPositions(positions);
+}
 
 // The reading view at /doc/[slug] (PLAN.md §12g): live doc content, where
 // selecting text offers to annotate it.
@@ -126,6 +146,14 @@ export default function DocReadingBody({
   const { setAwareness, getSocket, reportSignedOut } = useDocPresence();
   const marginNotes = useMarginNotes();
 
+  // docs/HIGHLIGHTS.md — the viewer's own highlights, when the page has a
+  // provider. Read through a ref by the content push's report, a callback
+  // the live tap holds from its first render.
+  const highlights = useHighlights();
+  const highlightsRef = useRef(highlights);
+  useEffect(() => {
+    highlightsRef.current = highlights;
+  }, [highlights]);
   const scrubFrozenRef = useRef(scrubFrozen);
   // Set while scrubbed, cleared by the first content push back at the live
   // end, which re-pushes every anchor (below).
@@ -147,6 +175,8 @@ export default function DocReadingBody({
   const extensions = useMemo(
     () => [
       AnnotationClick.configure({ onHit: jumpToAnnotationEntry }),
+      // After AnnotationClick, so a span that is both jumps to the card.
+      HighlightClick,
       AnnotationHighlight.configure({ anchors: initialAnchors }),
     ],
     [initialAnchors],
@@ -185,14 +215,15 @@ export default function DocReadingBody({
       // Back at the live end after a scrub: an earlier version can hold none
       // of a passage that is in the live text, and a doc's detached anchor is
       // never retried on a content push (annotation-highlight-extension.ts),
-      // so every annotation and link part the scrub detached would stay
-      // detached until the list next changed. A push of the same list is the
-      // retry that rule waits for, once, here.
+      // so every annotation, link part and highlight the scrub detached would
+      // stay detached until the list next changed. A push of the same list is
+      // the retry that rule waits for, once, here.
       if (repushAfterScrubRef.current && !scrubFrozenRef.current) {
         repushAfterScrubRef.current = false;
         setAnnotationAnchors(liveEditor.view, allAnchorsRef.current);
       }
       selection.reresolve(liveEditor);
+      reportHighlightPositions(liveEditor, highlightsRef.current, scrubFrozenRef.current);
       // Content arrives here through setContent with `emitUpdate: false`, so
       // the editor's own "update" event never fires and the margin-notes
       // layout would keep every card at the position the *previous* body put
@@ -226,13 +257,16 @@ export default function DocReadingBody({
   // the honest reading) and *both* data attributes, so the banner's jump,
   // which queries the followed-link one, keeps working while editing.
   const openParts = useOpenLinkParts("doc", docId);
-  const allAnchors = useMemo(
-    () =>
-      openParts.length === 0
-        ? annotationAnchors
-        : [...annotationAnchors, ...anchoredLinkAnchorInputs(openParts, "draft-link")],
-    [annotationAnchors, openParts],
-  );
+  // The viewer's highlights ride the same list, hidden or not: hiding is a
+  // class on the container, so the list keeps its places while hidden.
+  const highlightList = highlights?.highlights;
+  const allAnchors = useMemo(() => {
+    const extra = [
+      ...anchoredLinkAnchorInputs(openParts, "draft-link"),
+      ...(highlightList ? highlightAnchorInputs(highlightList) : []),
+    ];
+    return extra.length === 0 ? annotationAnchors : [...annotationAnchors, ...extra];
+  }, [annotationAnchors, openParts, highlightList]);
   useEffect(() => {
     allAnchorsRef.current = allAnchors;
   }, [allAnchors]);
@@ -245,7 +279,18 @@ export default function DocReadingBody({
   useEffect(() => {
     if (!editor) return;
     setAnnotationAnchors(editor.view, allAnchors);
+    reportHighlightPositions(editor, highlightsRef.current, scrubFrozenRef.current);
   }, [editor, allAnchors]);
+
+  // A click on a highlight (HighlightClick) opens its popover.
+  const setOpenHighlight = highlights?.setOpenId;
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || !setOpenHighlight) return;
+    const onHit = (event: Event) => setOpenHighlight((event as CustomEvent<HighlightHitDetail>).detail.ids[0] ?? null);
+    container.addEventListener(HIGHLIGHT_HIT_EVENT, onHit);
+    return () => container.removeEventListener(HIGHLIGHT_HIT_EVENT, onHit);
+  }, [setOpenHighlight]);
 
   function handleUnfreeze() {
     selection.clear();
@@ -261,6 +306,7 @@ export default function DocReadingBody({
       ref={containerRef}
       onMouseDownCapture={markMouseDownInside}
       className={`${styles.container} ${frozen ? styles.frozen : ""}`}
+      {...(highlights && !highlights.shown ? { [HIGHLIGHTS_HIDDEN_ATTRIBUTE]: "" } : {})}
     >
       {synced && <span data-testid="live-doc-synced" style={{ display: "none" }} />}
       {frozen && (
@@ -281,7 +327,7 @@ export default function DocReadingBody({
         </div>
       )}
       <div style={{ display: ready ? "none" : "block" }}>{staticBody}</div>
-      <div className={proseStyles.prose} style={{ display: ready ? "block" : "none" }}>
+      <div className={`${proseStyles.prose} ${styles.liveBody}`} style={{ display: ready ? "block" : "none" }}>
         <EditorContent editor={editor} />
         <TableDownloadButtons editor={editor} ready={ready} />
         <LiveBibliography editor={editor} download={`doc=${docId}`} />
@@ -317,10 +363,30 @@ export default function DocReadingBody({
             notifyAnchoredLinkChanged();
             return null;
           }}
+          onHighlight={
+            highlights
+              ? async () => {
+                  // docs/HIGHLIGHTS.md — posted now, verified against the
+                  // version this selection was read at, like a link part:
+                  // the scrubbed one when the view is scrubbed.
+                  const pending = selection.pending;
+                  if (!pending) return null;
+                  const message = await highlights.add(
+                    { from: pending.from, to: pending.to, quotedText: pending.quotedText },
+                    pending.atVersion ?? null,
+                    scrubUpdateId,
+                  );
+                  if (message) return message;
+                  selection.clear();
+                  return null;
+                }
+              : undefined
+          }
           onPosted={() => selection.clear()}
           onCancel={() => selection.clear()}
         />
       )}
+      {highlights?.openId && <HighlightPopover key={highlights.openId} containerRef={containerRef} />}
     </div>
   );
 }

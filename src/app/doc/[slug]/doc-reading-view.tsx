@@ -39,6 +39,9 @@ import { DocPresenceProvider } from "@/components/annotation/doc-presence-contex
 import { DocScrubProvider } from "@/components/DocScrubContext";
 import { MarginNotesProvider, MarginNotesRail } from "@/components/margin-notes/margin-notes-context";
 import TagChips from "@/components/tags/TagChips";
+import { highlightsInDoc } from "@/lib/highlight-data";
+import { HighlightsProvider } from "@/components/highlights/highlights-context";
+import HighlightsMenu from "@/components/highlights/HighlightsMenu";
 import proseStyles from "@/styles/prose.module.css";
 import styles from "./page.module.css";
 
@@ -185,6 +188,11 @@ export default async function DocReadingView({
   // derived from two different snapshots.
   const threads = await getDocAnnotationsAsThreads(doc.id);
 
+  // docs/HIGHLIGHTS.md — the viewer's own highlights here, and nobody else's:
+  // the session is a person, whose highlights are theirs and their bots'.
+  // Behind this page's gate, so nothing re-checks the doc.
+  const highlights = await highlightsInDoc(user.id, doc.id);
+
   // docs/ANCHORED_LINKS.md — a ?sel= page resolves the link it names, per
   // viewer. Outside the `gated` memo on purpose: the memo keys on its
   // arguments and generateMetadata already ran it without the searchParam,
@@ -285,93 +293,99 @@ export default async function DocReadingView({
                       on the next anchor push (annotation-highlight-extension.ts),
                       which never comes. Remounting also retires the same-class
                       staleness in ready/synced and in DocView's scrub state. */}
-                  <ChipSurfaceProvider doc={doc.id} initial={chipInputs}>
-                    <DocView
-                      key={doc.id}
-                      docId={doc.id}
-                      initialTitle={docTitleOrFallback(doc.title)}
-                      // A wiki page's title is its name, whatever its title
-                      // fragment says, live or at a version ("The name is the
-                      // title"), and its own links go to its address.
-                      fixedTitle={wikiAddress?.name}
-                      editHref={wikiPath ? `${wikiPath}/edit` : `/doc/${doc.id}/edit`}
-                      addressLine={
-                        wikiAddress && <WikiAddressLine key="address" address={wikiAddress} visibility={doc.visibility} />
-                      }
-                      initialBodyJSON={bodyJSON}
-                      staticBody={<div className={proseStyles.prose}>{staticBody}</div>}
-                      canEdit={canEdit}
-                      canSeeHistory={canSeeHistory}
-                      userColor={user.color}
-                      annotationAnchors={annotationAnchors}
-                      initialScrubUpdateId={scrubUpdateId}
-                      // docs/FORKS.md "A doc's family" — under the byline.
-                      // Keyed for the byline's own reason: a prop DocView
-                      // renders among siblings.
-                      family={family && <DocFamily key="family" family={family} surface={wikiAddress ? "wiki" : "doc"} />}
-                      byline={
-                        // A <div>, not <p> — <form> isn't valid inside <p> (HTML
-                        // rejects it; React hydrates it anyway and then warns), same
-                        // reason docs/page.tsx's own create-doc form isn't wrapped in
-                        // one. .byline's styling (page.module.css) is purely visual,
-                        // so the tag swap changes nothing about how this renders.
-                        //
-                        // The `key` is load-bearing, like TagChips' below, for a
-                        // second reason: this element is a *prop* that DocView
-                        // renders among siblings. While TagChips is still awaiting
-                        // (a doc that has tags), the RSC stream hands the whole div
-                        // to the client as a lazy chunk, and the reconciler checks
-                        // the resolved element for a key at DocView's level —
-                        // "Check the top-level render call using <DocView>" — which
-                        // the static-JSX validation that normally exempts it never
-                        // ran on. CLAUDE.md's Gotchas has the fuller story.
-                        <div key="byline" className={styles.byline}>
-                          <AuthorByline
-                            authors={doc.authors.map((a) => ({ userId: a.userId, slug: a.user.slug, name: a.user.name }))}
-                            showPrefix={false}
-                          />
-                          {/* updatedAt, not createdAt: a doc has no publish step (PLAN.md
-                              §12k), so "last edited" is the only date that means anything.
-                              Short date visible, full timestamp on hover. */}
-                          <span title={doc.updatedAt.toLocaleString()}>{doc.updatedAt.toLocaleDateString()}</span>
-                          {/* PLAN.md §21i — the doc's posts, once it has any.
-                              Gated on canEdit: a scheduled post is not public
-                              information. The key is load-bearing for the same
-                              reason TagChips' below is. */}
-                          {canEdit && doc.posts.length > 0 && (
-                            <DocPostsLine key="posts" docTitle={doc.title} posts={doc.posts} />
-                          )}
-                          {/* docs/FORKS.md — "Publish as blog post" or "Draft a blog post" (§15d's
-                              entry point into post creation), "Fork…" and
-                              docs/WIKI.md's "Move into the wiki…" and "Move…", each for
-                              whoever may. A client island, which renders
-                              nothing with none; keyed for the same reason. */}
-                          <DocActionsMenu
-                            key="actions"
-                            docId={doc.id}
-                            postItem={postItem}
-                            fork={canFork}
-                            moveIn={movable}
-                            moveOut={moveOut}
-                            context={actionsContext}
-                          />
-                          {/* PLAN.md §20k — a second line of the byline rather
-                              than a block below the text, and "bare" is what
-                              drops the "Tags" label. Gated by this page's own
-                              canUserReadDoc above (docs/PERMISSIONS.md, "Chips
-                              are as private as the thing they are on").
+                  <HighlightsProvider key={doc.id} docId={doc.id} initial={highlights}>
+                    <ChipSurfaceProvider doc={doc.id} initial={chipInputs}>
+                      <DocView
+                        key={doc.id}
+                        docId={doc.id}
+                        initialTitle={docTitleOrFallback(doc.title)}
+                        // A wiki page's title is its name, whatever its title
+                        // fragment says, live or at a version ("The name is the
+                        // title"), and its own links go to its address.
+                        fixedTitle={wikiAddress?.name}
+                        editHref={wikiPath ? `${wikiPath}/edit` : `/doc/${doc.id}/edit`}
+                        addressLine={
+                          wikiAddress && <WikiAddressLine key="address" address={wikiAddress} visibility={doc.visibility} />
+                        }
+                        initialBodyJSON={bodyJSON}
+                        staticBody={<div className={proseStyles.prose}>{staticBody}</div>}
+                        canEdit={canEdit}
+                        canSeeHistory={canSeeHistory}
+                        userColor={user.color}
+                        annotationAnchors={annotationAnchors}
+                        initialScrubUpdateId={scrubUpdateId}
+                        // docs/FORKS.md "A doc's family" — under the byline.
+                        // Keyed for the byline's own reason: a prop DocView
+                        // renders among siblings.
+                        family={family && <DocFamily key="family" family={family} surface={wikiAddress ? "wiki" : "doc"} />}
+                        byline={
+                          // A <div>, not <p> — <form> isn't valid inside <p> (HTML
+                          // rejects it; React hydrates it anyway and then warns), same
+                          // reason docs/page.tsx's own create-doc form isn't wrapped in
+                          // one. .byline's styling (page.module.css) is purely visual,
+                          // so the tag swap changes nothing about how this renders.
+                          //
+                          // The `key` is load-bearing, like TagChips' below, for a
+                          // second reason: this element is a *prop* that DocView
+                          // renders among siblings. While TagChips is still awaiting
+                          // (a doc that has tags), the RSC stream hands the whole div
+                          // to the client as a lazy chunk, and the reconciler checks
+                          // the resolved element for a key at DocView's level —
+                          // "Check the top-level render call using <DocView>" — which
+                          // the static-JSX validation that normally exempts it never
+                          // ran on. CLAUDE.md's Gotchas has the fuller story.
+                          <div key="byline" className={styles.byline}>
+                            <AuthorByline
+                              authors={doc.authors.map((a) => ({ userId: a.userId, slug: a.user.slug, name: a.user.name }))}
+                              showPrefix={false}
+                            />
+                            {/* updatedAt, not createdAt: a doc has no publish step (PLAN.md
+                                §12k), so "last edited" is the only date that means anything.
+                                Short date visible, full timestamp on hover. */}
+                            <span title={doc.updatedAt.toLocaleString()}>{doc.updatedAt.toLocaleDateString()}</span>
+                            {/* PLAN.md §21i — the doc's posts, once it has any.
+                                Gated on canEdit: a scheduled post is not public
+                                information. The key is load-bearing for the same
+                                reason TagChips' below is. */}
+                            {canEdit && doc.posts.length > 0 && (
+                              <DocPostsLine key="posts" docTitle={doc.title} posts={doc.posts} />
+                            )}
+                            {/* docs/FORKS.md — "Publish as blog post" or "Draft a blog post" (§15d's
+                                entry point into post creation), "Fork…" and
+                                docs/WIKI.md's "Move into the wiki…" and "Move…", each for
+                                whoever may. A client island, which renders
+                                nothing with none; keyed for the same reason. */}
+                            <DocActionsMenu
+                              key="actions"
+                              docId={doc.id}
+                              postItem={postItem}
+                              fork={canFork}
+                              moveIn={movable}
+                              moveOut={moveOut}
+                              context={actionsContext}
+                            />
+                            {/* PLAN.md §20k — a second line of the byline rather
+                                than a block below the text, and "bare" is what
+                                drops the "Tags" label. Gated by this page's own
+                                canUserReadDoc above (docs/PERMISSIONS.md, "Chips
+                                are as private as the thing they are on").
 
-                              The `key` is load-bearing and this is not a list:
-                              it is a Server Component with element siblings
-                              inside a prop that crosses into DocView, a client
-                              component. Drop it and the page logs "Each child in
-                              a list should have a unique key prop" against this
-                              div — CLAUDE.md's Gotchas has why. */}
-                          <TagChips key="tags" target={{ kind: "doc", id: doc.id }} variant="bare" />
-                        </div>
-                      }
-                    />
-                  </ChipSurfaceProvider>
+                                The `key` is load-bearing and this is not a list:
+                                it is a Server Component with element siblings
+                                inside a prop that crosses into DocView, a client
+                                component. Drop it and the page logs "Each child in
+                                a list should have a unique key prop" against this
+                                div — CLAUDE.md's Gotchas has why. */}
+                            {/* docs/HIGHLIGHTS.md — the viewer's highlights here,
+                                a client island reading HighlightsProvider;
+                                nothing with none. Keyed for the byline's reason. */}
+                            <HighlightsMenu key="highlights" />
+                            <TagChips key="tags" target={{ kind: "doc", id: doc.id }} variant="bare" />
+                          </div>
+                        }
+                      />
+                    </ChipSurfaceProvider>
+                  </HighlightsProvider>
                   <AnnotationSection docId={doc.id} threads={threads} />
                 </div>
                 <MarginNotesRail className={styles.rail} />

@@ -58,6 +58,10 @@ type Props = {
   // gets no button, the same way autoOpen keys that surface's other
   // differences.
   onAddToLink?: () => Promise<string | null>;
+  // docs/HIGHLIGHTS.md — highlights the selection for the viewer alone, with
+  // the same contract as onAddToLink: an error message, or null once the
+  // caller has cleared the selection. Reading views only, like it.
+  onHighlight?: () => Promise<string | null>;
   onPosted: () => void;
   onCancel: () => void;
 };
@@ -84,6 +88,7 @@ export default function AnnotationPopover({
   autoOpen = false,
   resolveAnchor,
   onAddToLink,
+  onHighlight,
   onPosted,
   onCancel,
 }: Props) {
@@ -151,6 +156,10 @@ export default function AnnotationPopover({
     if (onAddToLink) runSelectionAction(onAddToLink);
   }
 
+  function handleHighlight() {
+    if (onHighlight) runSelectionAction(onHighlight);
+  }
+
   // Fires once, on mount, for the marker-first surface. A ref rather than a
   // `draft === null` guard: `ensureDraft` is async inside a transition, so
   // a second effect run before the first resolves would create a second
@@ -215,6 +224,11 @@ export default function AnnotationPopover({
           >
             {pending ? "Opening…" : "Annotate"}
           </button>
+          {onHighlight && (
+            <button type="button" onClick={handleHighlight} disabled={pending} className={composerStyles.moveToBottom}>
+              Highlight
+            </button>
+          )}
           {onAddToLink && (
             <button type="button" onClick={handleAddToLink} disabled={pending} className={composerStyles.moveToBottom}>
               Add to link

@@ -5,6 +5,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import { anchorHolds, chipPositions, rangeWithEdgeChips, resolveAnchorInDoc, type AnchorRange, type ChipRecord } from "./anchors";
 import type { AnchorSelector } from "./anchors";
 import { buildSegments } from "./decoration-segments";
+import { highlightLayer } from "./highlight-color";
 
 // PLAN.md §13o — the inline highlight for a **column-anchored** annotation
 // (one written from a reading view), and the live resolution behind it.
@@ -29,7 +30,11 @@ export type AnnotationAnchorInput = {
   to: number;
   /** Derived server-side at post time; here it is what re-finds the range. */
   quotedText: string;
-  /** Author color for an annotation; absent for a link part, whose paint is a class, not a per-author tint. */
+  /**
+   * Author color for an annotation; absent for a link part, whose paint is a
+   * class, not a per-author tint. For a highlight, its stored color
+   * (src/lib/highlight-color.ts), absent for the yellow.
+   */
   color?: string;
   // docs/ANCHORED_LINKS.md — an anchored-link part rides the same plugin
   // state and per-transaction resolve pass as an annotation range, so twenty
@@ -52,7 +57,11 @@ export type AnnotationAnchorInput = {
   // has no offsets and no quote (`from`/`to` are -1, `quotedText` ""); its
   // `chips` are found by instance id, and what resolves is the mark's hull
   // stretched over them.
-  kind?: "annotation" | "link" | "draft-link" | "edge";
+  //
+  // `highlight` is one of the viewer's own highlights (docs/HIGHLIGHTS.md):
+  // same resolve, its own range map and data attribute, and a paint of its
+  // own that composes with an annotation's tint rather than fighting it.
+  kind?: "annotation" | "link" | "draft-link" | "edge" | "highlight";
   /**
    * The entity chips in the passage (src/lib/anchors/chips.ts). For a stored
    * quote, what the resolve checks beside the text: every chip reads U+FFFC
@@ -85,6 +94,8 @@ export type AnnotationHighlightState = {
    * card and a thread jump can't mistake one family for the other.
    */
   linkRanges: Map<string, AnchorRange>;
+  /** `highlight` row ids (docs/HIGHLIGHTS.md), a family of their own for the same reason. */
+  highlightRanges: Map<string, AnchorRange>;
 };
 
 export const annotationHighlightKey = new PluginKey<AnnotationHighlightState>("annotationHighlight");
@@ -112,6 +123,33 @@ export function getAnnotationEdgeRanges(state: EditorState): Map<string, AnchorR
 /** Where each anchored-link part currently sits (docs/ANCHORED_LINKS.md), keyed by anchor row id. */
 export function getAnchoredLinkRanges(state: EditorState): Map<string, AnchorRange> {
   return annotationHighlightKey.getState(state)?.linkRanges ?? new Map();
+}
+
+/** Where each of the viewer's highlights currently sits (docs/HIGHLIGHTS.md), keyed by highlight id; absent ones are detached. */
+export function getHighlightRanges(state: EditorState): Map<string, AnchorRange> {
+  return annotationHighlightKey.getState(state)?.highlightRanges ?? new Map();
+}
+
+/**
+ * The viewer's highlights in the shape this plugin tracks (docs/HIGHLIGHTS.md).
+ * Structural for the reason `anchoredLinkAnchorInputs` is: `HighlightView`
+ * (highlight-data.ts) satisfies it without this browser-safe file importing a
+ * Prisma-touching one.
+ */
+export function highlightAnchorInputs(
+  highlights: { id: string; from: number; to: number; quotedText: string; selector?: AnchorSelector | null; color?: string | null }[],
+): AnnotationAnchorInput[] {
+  return highlights
+    .filter((h) => h.quotedText !== "")
+    .map((h) => ({
+      id: h.id,
+      from: h.from,
+      to: h.to,
+      quotedText: h.quotedText,
+      kind: "highlight" as const,
+      ...(h.color ? { color: h.color } : {}),
+      ...(h.selector?.kind === "DOC_RANGE" && h.selector.selector.chips ? { chips: h.selector.selector.chips } : {}),
+    }));
 }
 
 /**
@@ -325,16 +363,24 @@ function reresolve(
 /** Slack around the size-delta window, so a same-length edit still has somewhere to look. */
 const NEARBY_PAD = 64;
 
-function rangeMaps(anchors: TrackedAnchor[]): Pick<AnnotationHighlightState, "ranges" | "linkRanges" | "edgeRanges"> {
+function rangeMaps(anchors: TrackedAnchor[]): Pick<AnnotationHighlightState, "ranges" | "linkRanges" | "edgeRanges" | "highlightRanges"> {
   const ranges = new Map<string, AnchorRange>();
   const linkRanges = new Map<string, AnchorRange>();
   const edgeRanges = new Map<string, AnchorRange>();
+  const highlightRanges = new Map<string, AnchorRange>();
   for (const anchor of anchors) {
     if (!anchor.resolved) continue;
-    const map = anchor.kind === "edge" ? edgeRanges : anchor.kind === "link" || anchor.kind === "draft-link" ? linkRanges : ranges;
+    const map =
+      anchor.kind === "edge"
+        ? edgeRanges
+        : anchor.kind === "link" || anchor.kind === "draft-link"
+          ? linkRanges
+          : anchor.kind === "highlight"
+            ? highlightRanges
+            : ranges;
     map.set(anchor.id, anchor.resolved);
   }
-  return { ranges, linkRanges, edgeRanges };
+  return { ranges, linkRanges, edgeRanges, highlightRanges };
 }
 
 export const AnnotationHighlight = Extension.create<{
@@ -420,7 +466,18 @@ export const AnnotationHighlight = Extension.create<{
               const annotationSources = segment.sources.filter((s) => s.kind === "annotation");
               const linkSources = segment.sources.filter((s) => s.kind === "link");
               const draftSources = segment.sources.filter((s) => s.kind === "draft-link");
+              const highlightSources = segment.sources.filter((s) => s.kind === "highlight");
               const annotationColors = new Set(annotationSources.map((s) => s.color));
+              const style = [
+                annotationSources.length > 0 && annotationColors.size === 1 && annotationSources[0].color
+                  ? `--thread-color:${annotationSources[0].color}`
+                  : null,
+                // One translucent layer per highlight on the span, so two
+                // colors over one passage mix rather than one hiding the
+                // other. Each is built by highlightLayer from the stored
+                // color, never the string itself (DocReadingBody.module.css).
+                highlightSources.length > 0 ? `--highlight-paint:${highlightSources.map((s) => highlightLayer(s.color)).join(", ")}` : null,
+              ].filter(Boolean);
               return Decoration.inline(segment.from, segment.to, {
                 // A draft part carries the link class *as well*: the wash is
                 // the same "a link names this passage" statement, and the
@@ -430,6 +487,11 @@ export const AnnotationHighlight = Extension.create<{
                   annotationSources.length > 0 ? "annotation-highlight" : null,
                   linkSources.length > 0 || draftSources.length > 0 ? "anchored-link-highlight" : null,
                   draftSources.length > 0 ? "anchored-link-draft-highlight" : null,
+                  // A highlight's wash is a translucent background *image*,
+                  // so an annotation's tint (a background color) on the same
+                  // span mixes in instead of being replaced
+                  // (DocReadingBody.module.css).
+                  highlightSources.length > 0 ? "doc-highlight" : null,
                 ]
                   .filter(Boolean)
                   .join(" "),
@@ -445,15 +507,16 @@ export const AnnotationHighlight = Extension.create<{
                 ...(draftSources.length > 0
                   ? { "data-anchored-link-draft-ids": draftSources.map((s) => s.id).join(" ") }
                   : {}),
+                ...(highlightSources.length > 0
+                  ? { "data-highlight-ids": highlightSources.map((s) => s.id).join(" ") }
+                  : {}),
                 // Null exactly when annotations by different authors overlap
                 // here: one span, one background, so it goes to the neutral
                 // fallback rather than arbitrarily picking an author. Link
-                // sources are excluded from the vote — their paint is the
+                // and highlight sources are excluded from the vote — their paint is the
                 // class, not a tint — so a link part over one author's
                 // annotation doesn't gray it out.
-                ...(annotationSources.length > 0 && annotationColors.size === 1 && annotationSources[0].color
-                  ? { style: `--thread-color:${annotationSources[0].color}` }
-                  : {}),
+                ...(style.length > 0 ? { style: style.join("; ") } : {}),
               });
             });
 

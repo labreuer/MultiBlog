@@ -63,3 +63,30 @@
   pointer-events: auto;
   white-space: nowrap;
 }
+
+/* docs/HIGHLIGHTS.md — the viewer's own highlights: a full-height wash in a
+   translucent token, drawn as a background *image*, so an annotation's or a
+   link part's tint on the same span (prose.module.css) mixes in rather than
+   being covered. Two rules there would erase it: they set the `background`
+   *shorthand*, which resets `background-image`, at (0,2,0) for an annotation
+   and (0,3,0) for an annotation that is also a link part. So this sets only
+   the longhand, at (0,4,0) — `.container`, `.liveBody` (the live editor's
+   wrapper), the class and the attribute every highlight span carries — and
+   wins whatever order the two stylesheets load in. `clone` repeats the wash
+   on each line a wrapped passage takes. Here, not in prose.module.css,
+   because only this surface paints highlights. */
+.container .liveBody :global(.doc-highlight[data-highlight-ids]) {
+  /* The plugin sets --highlight-paint on each span, a layer per highlight in its color. */
+  background-image: var(--highlight-paint, linear-gradient(var(--highlight), var(--highlight)));
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  cursor: pointer;
+}
+
+/* Hidden from the byline's list: no wash, and HighlightClick stands down
+   (highlight-click-extension.ts reads the same attribute). One more
+   attribute than the rule above, so it wins it. */
+.container[data-highlights-hidden] .liveBody :global(.doc-highlight[data-highlight-ids]) {
+  background-image: none;
+  cursor: auto;
+}
