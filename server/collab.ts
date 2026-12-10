@@ -36,6 +36,14 @@ const server = new Server({
   // 0, and Hocuspocus on port 0 binds a random port.
   port: COLLAB_PORT,
 
+  // Loopback in production, where nginx is the only way in and proxies to
+  // 127.0.0.1 (DEPLOY.md §7); every address otherwise, so a phone on the LAN
+  // can reach a dev slot. `||`, not `??`, so a blank `COLLAB_HOST=` line takes
+  // the default rather than binding "". docs/ENV.md.
+  address:
+    process.env.COLLAB_HOST ||
+    (process.env.NODE_ENV === "production" ? "127.0.0.1" : undefined),
+
   // Explicit rather than inherited from Hocuspocus's own default — see
   // PLAN.md §11's context section for what this forecloses (relative-position
   // comment anchors) once ever turned off.
