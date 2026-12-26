@@ -748,11 +748,12 @@ passages.
 | Action | Who | Enforced in |
 |---|---|---|
 | Highlight a passage of a doc | Whoever may read the doc; a bot by its own reads | `assertMayHighlightDoc` in `src/lib/highlight-write.ts` |
-| See a highlight | Its owner alone: the person who made it, or whose bot did. No role, ADMIN included | `highlightsInDoc(ownerId, …)`, called for the session's person or a bot's (`highlightOwnerOf`) |
-| Mark one Done, clear a doc's, edit its note or color | Its owner, or one of the owner's bots | the owner in each write's `where`, `src/lib/highlight-write.ts` |
+| Highlight a passage of a note on a doc | Whoever may read the note, once it is posted; a DRAFT is not found, for its author too, and a note on a PDF is refused | `assertMayHighlightNote`, through `readableAnnotationsWhere` |
+| See a highlight | Its owner alone: the person who made it, or whose bot did. No role, ADMIN included | `highlightsOf(ownerId, …)`, called for the session's person or a bot's (`highlightOwnerOf`) |
+| Mark one Done, clear a doc's (its notes' with it), edit its note or color | Its owner, or one of the owner's bots | the owner in each write's `where`, `src/lib/highlight-write.ts` |
 
-A highlight claims nothing about the doc, so nothing about the doc decides who sees it; only
-reading the doc decides who may make one. A person who loses read access keeps their rows but
+A highlight claims nothing about what it is in, so nothing about that decides who sees it; only
+reading the doc or note decides who may make one. A person who loses read access keeps their rows but
 no longer reaches the page that shows them.
 
 ## API tokens (docs/MCP.md §3, §21)

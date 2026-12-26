@@ -619,7 +619,7 @@ So:
      a round trip keeps it.
 3. **Chips in quotes.** Every quote an agent sends resolves through `resolveQuote`
    (quote-resolve.ts): a note's, a link's or a tag's quote, an edit's target, `around`, and a
-   reply's quote into its parent (`anchorInParent`). It is matched as written, then retried as
+   reply's quote into its parent (`anchorInNote`). It is matched as written, then retried as
    the text its Markdown yields. `resolveQuote` takes one target today and gains a second, so each
    try has its own text, and each verifies with its own derivation: `quotedTextAt` gives U+FFFC
    where a target holds a label or a code point. Each try gains a rule for chips:

@@ -2238,7 +2238,7 @@ comment's writer and the post's moderators. So a hit never leads to `not_found`.
 | `create_link` | write | One or more minted links, their parts anchored by quote (§10) |
 | `extend_link` | write | More parts on a minted link, anchored by quote (§10) |
 | `edit_link` | write | A link's name; removing and reordering its parts (§10) |
-| `highlight` · `unhighlight` | write | Passages of a doc highlighted for the person alone, by quote, each with an optional note and color (one already there is recolored); removing them by id or all at once ([HIGHLIGHTS.md](HIGHLIGHTS.md), "MCP") |
+| `highlight` · `unhighlight` | write | Passages of a doc, or of a note on one, highlighted for the person alone, by quote, each with an optional note and color (one already there is recolored); removing them by id or all at once ([HIGHLIGHTS.md](HIGHLIGHTS.md), "MCP") |
 | `tag` · `untag` | write | Apply a term, minting it when it is new, to anything but a published or scheduled post; remove one's own assignment, or anyone's as ADMIN/EDITOR (§11) |
 | `create_ref` | write | A work added to the reference library from its CSL-JSON record, with its PDF as `file` if given; `duplicate`, with the key to cite, for one the library holds by DOI or ISBN ([CITATIONS.md](CITATIONS.md)) |
 | `update_ref` | write | A work's record replaced whole, by its key, its PDF tied as `file` or untied by `null`, or both in one write: its key, abbreviation and citations kept and the citations relabelled, and a PDF it replaces named as `replacedPdf`; `duplicate` for a DOI or ISBN another work holds, `invalid` for a file that isn't a PDF, and `conflict` for a deleted work, never restored ([CITATIONS.md](CITATIONS.md), "MCP" and "Replacing a record") |

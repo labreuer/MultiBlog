@@ -260,15 +260,25 @@ thing that can invalidate a stored anchor is that normaliser, hence `NORMALISER_
 
 ### Replies anchor into their parent
 
-Selecting inside a posted body opens a reply anchored to that passage; the target is chosen
+Selecting inside a posted body opens a popover over the passage (`NoteSelectionPopover`,
+`use-note-selection.ts`), in the doc popover's box and on its gesture, with **Reply** and, in
+a doc's reading view, **Highlight** (docs/HIGHLIGHTS.md, "In a note"). Reply opens a composer
+under the card, anchored to the passage; until it is pressed there is no `DRAFT` row, so a
+selection made to copy leaves nothing behind. The target is chosen
 from `parentAnnotationId`, never taken as an argument, so a reply cannot quote the document
-and a root cannot quote another annotation. A selection with a reply already open — or still
-being created, which on a slow server is a few hundred milliseconds after the timer below
-fires — re-points it rather than opening a second draft; an empty selection is ignored, since
-clicking into the sibling composer collapses the body's selection. The pending decoration
-appears at once, the `DRAFT` row waits about 300ms for the selection to settle (a timer
-rather than `pointerup`, so shift+arrows settle the same way), and so does each write of the
-reply's anchor to that row (`updateDraftAnchor`). Direct replies are drawn inside
+and a root cannot quote another annotation.
+
+A selection with a reply already open — or still being created, which on a slow server is a
+few hundred milliseconds after the click — re-points it rather than opening a second draft.
+The popover, above the passage so as to clear the composer under the card, then says what the
+reply quotes now and offers **Highlight instead**, which gives
+the reply back the passage it had when the selection began; where there is no highlighting no
+popover opens. An empty selection closes the popover and leaves the reply's passage alone,
+since clicking into the sibling composer collapses the body's selection. The pending
+decoration follows the selection at once and returns to the reply's passage when the popover
+goes. Each write of the reply's anchor to its row (`updateDraftAnchor`) waits about 300ms for
+the selection to settle (a timer rather than `pointerup`, so shift+arrows settle the same
+way), except the one that gives a passage back, which is stored at once. Direct replies are drawn inside
 the parent in each replier's colour, clickable to flash the reply's card.
 
 ### The version stamp
@@ -385,7 +395,9 @@ doesn't wait for it: the capture materializes the document at its stamp, 150–2
 the trio and its `ydocUpdateId` from `stampRangeAnchor`, the function posting itself stamps and
 captures with, so a reopened draft posts the anchor it would have posted when it was opened —
 true at its stamp by construction, and re-found in the live document at read time, like any
-other. A reply's composer sends it again on every settled re-point in its parent's body. A
+other. A reply's composer sends it again on every settled re-point in its parent's body, and
+sends null when the reply is given back "no passage". Its post says so too (`noAnchor`), so
+that a reply whose passage was taken away never falls back to the one on its row. A
 client's server actions run one at a time (Next's action queue), so these writes land in order
 and before that client's Post. The doc editor sends no anchor only when its passage is gone,
 so a mark-mode post never falls back to the row's, and a client anchor that fails to resolve
