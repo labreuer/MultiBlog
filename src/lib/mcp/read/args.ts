@@ -70,7 +70,7 @@ export const readInput = z.strictObject({
     .max(4)
     .optional()
     .describe(
-      "What hangs off a doc or PDF (annotations, links into it), a doc (the person's own highlights) or a post (comments), each paged on its own but highlights, which come whole.",
+      "What hangs off a doc or PDF (annotations, links into it), a doc (the person's own highlights, in it and in its notes) or a post (comments), each paged on its own but highlights, which come whole.",
     ),
   threads: threadsFilter.optional(),
   links: listPaging.optional().describe("Paging for include:[\"links\"]."),

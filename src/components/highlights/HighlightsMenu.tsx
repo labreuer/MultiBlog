@@ -4,8 +4,8 @@ import { useRef, useState, useTransition } from "react";
 import { useCloseOnOutsideClick } from "@/components/use-close-on-outside-click";
 import type { HighlightView } from "@/lib/highlight-data";
 import { highlightLayer } from "@/lib/highlight-color";
-import { scrollToHighlight } from "./highlight-dom";
-import { useHighlights } from "./highlights-context";
+import { jumpToHighlight } from "./highlight-dom";
+import { useHighlightPlace, useHighlights, type HighlightNote } from "./highlights-context";
 import styles from "./Highlights.module.css";
 
 const QUOTE_CHARS = 140;
@@ -15,16 +15,24 @@ function clipped(text: string): string {
   return flat.length > QUOTE_CHARS ? `${flat.slice(0, QUOTE_CHARS)}…` : flat;
 }
 
+/** The cards a note is under, outermost first, itself last. */
+function cardsOf(noteId: string | null, notes: ReadonlyMap<string, HighlightNote>): string[] {
+  const cards: string[] = [];
+  for (let id = noteId; id !== null && !cards.includes(id); id = notes.get(id)?.parentId ?? null) cards.unshift(id);
+  return cards;
+}
+
 /**
  * docs/HIGHLIGHTS.md — the byline's list of the viewer's highlights on this
- * doc: each by its quote, in the order they sit in the text, and then any
- * whose passage is gone, which nothing else on the page can show. A quote
+ * doc: each by its quote, in the order they sit in the text, then those in the
+ * notes on it, each naming whose note, thread by thread; and then any whose passage is gone, which nothing else on the page can show. A quote
  * jumps to its passage and opens its popover; Done removes it; the head
  * hides them all from the text, or clears them. Renders nothing with none.
  * A <details>, as the Actions menu beside it is.
  */
 export default function HighlightsMenu() {
   const ctx = useHighlights();
+  const placeOf = useHighlightPlace();
   const menuRef = useRef<HTMLDetailsElement>(null);
   useCloseOnOutsideClick(menuRef);
   const [confirmingClear, setConfirmingClear] = useState(false);
@@ -32,25 +40,28 @@ export default function HighlightsMenu() {
   const [pending, startTransition] = useTransition();
 
   if (!ctx || ctx.highlights.length === 0) return null;
-  const { highlights, positions } = ctx;
+  const { highlights } = ctx;
+  const notes = new Map(ctx.notes.map((note) => [note.id, note]));
+  const noteOrder = new Map(ctx.notes.map((note, i) => [note.id, i]));
 
-  // In the text's order once the reading body has placed them; before that,
-  // the order they were made in.
+  // The doc's own first, in the text's order once the reading body has placed
+  // them, and then each note's in that note's. One whose body hasn't said
+  // where it is stays in the order it was made, which the sort keeps.
   const placed: HighlightView[] = [];
   const lost: HighlightView[] = [];
-  for (const h of highlights) {
-    if (positions === null || positions.has(h.id)) placed.push(h);
-    else lost.push(h);
-  }
-  if (positions !== null) placed.sort((a, b) => positions.get(a.id)! - positions.get(b.id)!);
+  for (const h of highlights) (placeOf(h) === "lost" ? lost : placed).push(h);
+  const bodyOf = (h: HighlightView) => (h.noteId === null ? -1 : (noteOrder.get(h.noteId) ?? noteOrder.size));
+  placed.sort((a, b) => bodyOf(a) - bodyOf(b) || Number(placeOf(a) ?? 0) - Number(placeOf(b) ?? 0));
 
-  function jump(id: string) {
+  function jump(h: HighlightView) {
     if (menuRef.current) menuRef.current.open = false;
     if (!ctx) return;
     if (!ctx.shown) ctx.setShown(true);
     // After the menu closes and any re-shown highlight is painted.
     window.requestAnimationFrame(() => {
-      if (scrollToHighlight(id)) ctx.setOpenId(id);
+      void jumpToHighlight(h.id, cardsOf(h.noteId, notes)).then((there) => {
+        if (there) ctx.setOpenId(h.id);
+      });
     });
   }
 
@@ -69,24 +80,28 @@ export default function HighlightsMenu() {
     <li key={h.id} className={styles.item}>
       <div className={styles.itemText}>
         {isLost ? (
-          <span className={styles.lostQuote} title="This passage is no longer in the doc">
+          <span className={styles.lostQuote} title={`This passage is no longer in the ${h.noteId === null ? "doc" : "note"}`}>
             <span className={styles.quoteWash} style={{ backgroundImage: highlightLayer(h.color) }}>
               “{clipped(h.shown)}”
             </span>
           </span>
         ) : (
-          <button type="button" className={styles.quoteButton} onClick={() => jump(h.id)}>
+          <button type="button" className={styles.quoteButton} onClick={() => jump(h)}>
             <span className={styles.quoteWash} style={{ backgroundImage: highlightLayer(h.color) }}>
               “{clipped(h.shown)}”
             </span>
           </button>
         )}
         {h.note && <span className={styles.itemNote}>{h.note}</span>}
-        {(h.by || isLost) && (
+        {(h.noteId !== null || h.by || isLost) && (
           <span className={styles.itemMeta}>
-            {isLost && "Passage not found"}
-            {isLost && h.by && " · "}
-            {h.by && `by ${h.by}`}
+            {[
+              h.noteId !== null && `in ${notes.get(h.noteId)?.name}’s note`,
+              isLost && "Passage not found",
+              h.by && `by ${h.by}`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         )}
       </div>

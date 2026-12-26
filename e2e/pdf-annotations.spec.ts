@@ -1,4 +1,4 @@
-import { test, expect, signIn, gotoOk, annotationEditor, selectTextInAnnotation, visibleText } from "./fixtures";
+import { test, expect, signIn, gotoOk, annotationEditor, replyToTextInAnnotation, visibleText } from "./fixtures";
 import {
   ADMIN_EMAIL,
   createTestAnnotation,
@@ -154,7 +154,7 @@ test.describe("pdf annotations", () => {
 
       // The first tab still shows the version it loaded, which is the premise.
       await expect(card(page)).not.toContainText("zulu");
-      await selectTextInAnnotation(page, "charlie");
+      await replyToTextInAnnotation(page, "charlie");
       await expect(annotationEditor(page)).toBeVisible({ timeout: 15_000 });
       await annotationEditor(page).click();
       await annotationEditor(page).pressSequentially("Why charlie?");

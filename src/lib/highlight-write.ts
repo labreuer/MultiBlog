@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { canUserLinkTarget } from "@/lib/anchored-link-write";
+import { readableAnnotationsWhere } from "@/lib/annotation-authz";
 import { forbidden, invalid, notFound } from "@/lib/api/errors";
 import { HIGHLIGHT_NOTE_MAX_LENGTH, normalizeHighlightNote } from "@/lib/highlight-note";
 import { parseHighlightColor } from "@/lib/highlight-color";
@@ -38,6 +39,48 @@ export async function assertMayHighlightDoc(actor: Actor, docId: string): Promis
   if (!(await canUserLinkTarget(actor, { kind: "doc", id: docId }))) throw forbidden("You can't highlight in that doc.");
 }
 
+/**
+ * The gate for marking a passage of a note on a doc: the note is one the
+ * actor may read (`readableAnnotationsWhere`: posted, and on a doc or PDF they
+ * may read that isn't deleted). One that isn't, a DRAFT and an id naming
+ * nothing all fail alike. For its reader, a PDF's note and a deleted one are
+ * refused in words. Answers the note's doc.
+ */
+export async function assertMayHighlightNote(actor: Actor, noteId: string): Promise<{ docId: string }> {
+  const readable = readableAnnotationsWhere(actor.userId, actor.role);
+  const note = readable
+    ? await prisma.annotation.findFirst({
+        where: { AND: [readable, { id: noteId }] },
+        select: { docId: true, deletedByUserId: true },
+      })
+    : null;
+  if (!note) throw notFound("That annotation");
+  if (note.docId === null) throw invalid("Highlights are on docs and the notes on them; a PDF and its notes have none.");
+  if (note.deletedByUserId !== null) throw invalid("That annotation has been deleted.");
+  return { docId: note.docId };
+}
+
+/**
+ * Where a set of highlights is: a doc, which takes in the notes on it, or one
+ * note alone.
+ */
+export type HighlightScope = { docId: string } | { noteId: string };
+
+/**
+ * A scope as a `where` on the anchor. `listed` leaves out a deleted note's
+ * highlights, which no reader is shown. A removal takes them too, so one
+ * marked Done as its note was deleted doesn't come back if the note does.
+ */
+export function highlightScopeWhere(scope: HighlightScope, which: "listed" | "all"): Prisma.HighlightAnchorWhereInput {
+  if ("noteId" in scope) return { targetAnnotationId: scope.noteId };
+  return {
+    OR: [
+      { docId: scope.docId },
+      { targetAnnotation: { docId: scope.docId, ...(which === "listed" ? { deletedByUserId: null } : {}) } },
+    ],
+  };
+}
+
 /** A note as given, or the refusal: over the cap is refused, never cut. */
 export function highlightNoteOf(raw: string | null | undefined): string | null {
   const note = normalizeHighlightNote(raw);
@@ -47,7 +90,7 @@ export function highlightNoteOf(raw: string | null | undefined): string | null {
   return note;
 }
 
-/** Advisory-lock space for "one owner's highlights in one doc" (`createHighlights`). */
+/** Advisory-lock space for "one owner's highlights in one doc or note" (`createHighlights`). */
 const HIGHLIGHT_LOCK_SPACE = 0x686c6974;
 
 /**
@@ -57,12 +100,12 @@ const HIGHLIGHT_LOCK_SPACE = 0x686c6974;
  * Answers whose they are beside their ids, for the read back.
  *
  * **A passage the owner has already highlighted is answered, not repeated**:
- * the same doc, offsets and version stamp return that highlight's id with
+ * the same doc or note, offsets and version stamp return that highlight's id with
  * `existing` set, and its note left as it is; its color too, unless the item
  * asks to `recolorExisting` (MCP, given a color). So a retry, or a second
  * click on Highlight, makes no duplicate, and a passage marked Done can be marked
  * again at once. The match is exact: the same words measured at another
- * version are a new highlight. Per owner and doc the check and the insert sit
+ * version are a new highlight. Per owner and target the check and the insert sit
  * under one advisory lock, so two concurrent calls can't both miss.
  */
 export async function createHighlights(
@@ -77,9 +120,9 @@ export async function createHighlights(
 ): Promise<{ ownerId: string; ids: string[]; existing: boolean[]; colors: (string | null)[] }> {
   const ownerId = await highlightOwnerOf(actor);
   const result = await prisma.$transaction(async (tx) => {
-    const docIds = [...new Set(items.map((i) => i.anchor.docId).filter((d): d is string => !!d))].sort();
-    for (const docId of docIds) {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${HIGHLIGHT_LOCK_SPACE}::int4, hashtext(${ownerId} || '/' || ${docId}))`;
+    const targetIds = [...new Set(items.map((i) => i.anchor.docId ?? i.anchor.targetAnnotationId).filter((id): id is string => !!id))].sort();
+    for (const targetId of targetIds) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${HIGHLIGHT_LOCK_SPACE}::int4, hashtext(${ownerId} || '/' || ${targetId}))`;
     }
     const ids: string[] = [];
     const existing: boolean[] = [];
@@ -88,11 +131,18 @@ export async function createHighlights(
       const a = item.anchor;
       const color = item.color ?? null;
       const same =
-        a.docId && a.selectorKind === "DOC_RANGE" && a.anchorFrom != null && a.anchorTo != null && a.ydocUpdateId != null
+        (a.docId || a.targetAnnotationId) && a.selectorKind === "DOC_RANGE" && a.anchorFrom != null && a.anchorTo != null && a.ydocUpdateId != null
           ? await tx.highlight.findFirst({
               where: {
                 ownerId,
-                anchor: { docId: a.docId, selectorKind: "DOC_RANGE", anchorFrom: a.anchorFrom, anchorTo: a.anchorTo, ydocUpdateId: BigInt(a.ydocUpdateId) },
+                anchor: {
+                  docId: a.docId ?? null,
+                  targetAnnotationId: a.targetAnnotationId ?? null,
+                  selectorKind: "DOC_RANGE",
+                  anchorFrom: a.anchorFrom,
+                  anchorTo: a.anchorTo,
+                  ydocUpdateId: BigInt(a.ydocUpdateId),
+                },
               },
               select: { id: true, color: true },
             })
@@ -121,7 +171,7 @@ export async function createHighlights(
 
 /**
  * Removes the owner's highlights among `ids` (hard delete: Done is the end of
- * one), and only those in `docId` when it is given. Answers whose they were
+ * one), and only those in `scope`. Answers whose they were
  * and how many went. An id that isn't the owner's is passed over as one that
  * doesn't exist, so nothing here says whose it is.
  *
@@ -131,20 +181,20 @@ export async function createHighlights(
 export async function removeHighlights(
   actor: Actor,
   ids: readonly string[],
-  docId?: string,
+  scope: HighlightScope,
 ): Promise<{ ownerId: string; removed: number }> {
   const ownerId = await highlightOwnerOf(actor);
   if (ids.length === 0) return { ownerId, removed: 0 };
   const { count } = await prisma.highlight.deleteMany({
-    where: { id: { in: [...ids] }, ownerId, ...(docId !== undefined ? { anchor: { docId } } : {}) },
+    where: { id: { in: [...ids] }, ownerId, anchor: highlightScopeWhere(scope, "all") },
   });
   return { ownerId, removed: count };
 }
 
-/** Removes every one of the owner's highlights in a doc: MCP's `all`, said by the person in words. */
-export async function clearHighlightsInDoc(actor: Actor, docId: string): Promise<{ ownerId: string; removed: number }> {
+/** Removes every one of the owner's highlights in a doc or a note: MCP's `all`, said by the person in words. */
+export async function clearHighlights(actor: Actor, scope: HighlightScope): Promise<{ ownerId: string; removed: number }> {
   const ownerId = await highlightOwnerOf(actor);
-  const { count } = await prisma.highlight.deleteMany({ where: { ownerId, anchor: { docId } } });
+  const { count } = await prisma.highlight.deleteMany({ where: { ownerId, anchor: highlightScopeWhere(scope, "all") } });
   return { ownerId, removed: count };
 }
 

@@ -3,20 +3,32 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useEditor, EditorContent, type Editor, type JSONContent } from "@tiptap/react";
 import { annotationContentExtensions } from "@/lib/tiptap-schema";
-import { PendingAnnotation, setPendingAnnotation } from "@/lib/pending-annotation-extension";
+import { PendingAnnotation } from "@/lib/pending-annotation-extension";
 import { AnnotationClick } from "@/lib/annotation-click-extension";
 import {
   AnnotationHighlight,
   annotationHighlightKey,
+  getHighlightRanges,
+  highlightAnchorInputs,
   setAnnotationAnchors,
   type AnnotationAnchorInput,
 } from "@/lib/annotation-highlight-extension";
+import {
+  HIGHLIGHT_HIT_EVENT,
+  HIGHLIGHTS_HIDDEN_ATTRIBUTE,
+  HighlightClick,
+  type HighlightHitDetail,
+} from "@/lib/highlight-click-extension";
+import type { HighlightView } from "@/lib/highlight-data";
+import { markMouseDownInside } from "@/lib/outside-mousedown";
 import type { ChipInputs } from "@/lib/entity-chips/types";
 import { useChipInputs, type ChipSurface } from "@/lib/entity-chips/use-chip-inputs";
+import { useHighlights } from "../highlights/highlights-context";
+import HighlightPopover from "../highlights/HighlightPopover";
+import NoteSelectionPopover from "./NoteSelectionPopover";
+import { useNoteSelection, type NoteReply } from "./use-note-selection";
 import proseStyles from "@/styles/prose.module.css";
 import styles from "./AnnotationBodyReader.module.css";
-
-export type BodySelection = { from: number; to: number; quotedText: string };
 
 type Props = {
   /** Whose body this is: what its entity chips' labels are asked about. */
@@ -39,17 +51,10 @@ type Props = {
    * button.
    */
   replyAnchors?: AnnotationAnchorInput[];
-  /**
-   * The range a reply currently being composed points at, drawn as the same
-   * "about to be acted on" decoration a doc selection gets (§13f). Distinct
-   * from `replyAnchors` above: those are posted, this one isn't yet.
-   */
-  pending?: { from: number; to: number; color: string } | null;
-  /**
-   * Fired on every **non-empty** selection in this body. Empty selections are
-   * deliberately not reported at all — see the note at the call site.
-   */
-  onSelect?: (selection: BodySelection) => void;
+  /** The viewer's color, for a passage selected or quoted by an open reply. Null before the session is known. */
+  viewerColor?: string | null;
+  /** The card's reply, for a selection here to open or re-point. Null once one was posted from the card. */
+  reply?: NoteReply | null;
   /** Clicking a highlighted range: the ids of the replies anchored over it. */
   onAnchorClick?: (replyIds: string[]) => void;
   /**
@@ -69,6 +74,12 @@ type Props = {
 // A stable default, so the anchor-push effect doesn't fire every render on an
 // annotation with no anchored replies.
 const EMPTY_ANCHORS: AnnotationAnchorInput[] = [];
+const NO_HIGHLIGHTS: HighlightView[] = [];
+
+/** The same highlights, as they are drawn: a list rebuilt with nothing changed in it needs no push. */
+function sameHighlights(a: readonly HighlightView[], b: readonly HighlightView[]): boolean {
+  return a.length === b.length && a.every((h, i) => h === b[i]);
+}
 
 // A body that never reached a store debounce. A module constant so the
 // content-push effect below can compare against a stable value.
@@ -106,27 +117,40 @@ export default function AnnotationBodyReader({
   proseJson,
   staticBody,
   replyAnchors = EMPTY_ANCHORS,
-  pending = null,
-  onSelect,
+  viewerColor = null,
+  reply = null,
   onAnchorClick,
   onResolvedAnchorsChange,
 }: Props) {
   const [ready, setReady] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<Editor | null>(null);
+  const selection = useNoteSelection({ noteId: annotationId, editorRef, containerRef: rootRef, viewerColor, reply });
+
+  // docs/HIGHLIGHTS.md — the viewer's highlights in this body, on a page that
+  // has a provider: a doc's reading view, and not its editor's rail or a PDF.
+  const highlights = useHighlights();
+  const listed = highlights?.highlights;
+  const mine = useMemo(() => listed?.filter((h) => h.noteId === annotationId) ?? NO_HIGHLIGHTS, [listed, annotationId]);
+  const reportPositions = highlights?.reportPositions;
+
   // The editor is built once; these handlers change per render, so they are
   // reached through refs rather than baked into extension options that could
   // never be updated. Same shape DocReadingBody's own once-only editor uses.
-  const onSelectRef = useRef(onSelect);
+  const onSelectionRef = useRef(selection.onSelectionUpdate);
+  const redrawRef = useRef(selection.redraw);
   const onAnchorClickRef = useRef(onAnchorClick);
   const onResolvedRef = useRef(onResolvedAnchorsChange);
   // The last set reported, so an unchanged answer doesn't re-render the
   // parent on every keystroke of an unrelated edit.
   const lastReportedRef = useRef<string | null>(null);
   useEffect(() => {
-    onSelectRef.current = onSelect;
+    onSelectionRef.current = selection.onSelectionUpdate;
+    redrawRef.current = selection.redraw;
     onAnchorClickRef.current = onAnchorClick;
     onResolvedRef.current = onResolvedAnchorsChange;
   });
-  const [initialAnchors] = useState(replyAnchors);
+  const [initialAnchors] = useState(() => [...replyAnchors, ...highlightAnchorInputs(mine)]);
   // The content this editor was constructed with, and every later push. See
   // the effect below for why it has to be tracked by hand.
   const [initialBody] = useState<JSONContent>(() => proseJson ?? EMPTY_BODY);
@@ -151,6 +175,8 @@ export default function AnnotationBodyReader({
       AnnotationHighlight.configure({ anchors: initialAnchors, retryDetached: true }),
       // eslint-disable-next-line react-hooks/refs -- onHit is only ever invoked from the AnnotationClick plugin's handleClick, on a real DOM click, never during React's render
       AnnotationClick.configure({ onHit: (ids) => onAnchorClickRef.current?.(ids) }),
+      // After AnnotationClick, so a passage a reply quotes jumps to the reply.
+      HighlightClick,
     ],
     content: initialBody,
     editable: false,
@@ -158,19 +184,7 @@ export default function AnnotationBodyReader({
     editorProps: { attributes: { "aria-label": "Annotation", role: "textbox" } },
     onCreate: () => setReady(true),
     onSelectionUpdate: ({ editor: liveEditor }: { editor: Editor }) => {
-      const { from, to, empty } = liveEditor.state.selection;
-      // **An empty selection is ignored, not reported as "nothing selected".**
-      // This is the one place this surface deliberately differs from
-      // useSelectionPopover, which clears on empty. Here the composer that
-      // consumes the selection is a *sibling editor* on the same page:
-      // clicking into it collapses this body's selection, and treating that
-      // as "the reader deselected" would wipe the anchor at the exact moment
-      // they started typing about it. An anchor is replaced by a new
-      // selection or not at all.
-      if (empty) return;
-      const quotedText = liveEditor.state.doc.textBetween(from, to, " ");
-      if (!quotedText.trim()) return;
-      onSelectRef.current?.({ from, to, quotedText });
+      onSelectionRef.current(liveEditor);
     },
   });
 
@@ -183,6 +197,16 @@ export default function AnnotationBodyReader({
     [annotationId, chipInputs],
   );
   useChipInputs(editor, chipSurface);
+
+  useEffect(() => {
+    editorRef.current = editor;
+    // A reply can already be open as this mounts (the body comes back from its
+    // history panel), and what it quotes is drawn by whoever has the editor.
+    if (editor) redrawRef.current(editor);
+    return () => {
+      editorRef.current = null;
+    };
+  }, [editor]);
 
   // PLAN.md §22e — **a posted body is mutable now, so the prop can change under
   // a mounted editor**, and `useEditor`'s `content` is a construction-time
@@ -207,6 +231,7 @@ export default function AnnotationBodyReader({
     if (JSON.stringify(next) === JSON.stringify(appliedBodyRef.current)) return;
     appliedBodyRef.current = next;
     editor.commands.setContent(next, { emitUpdate: false });
+    redrawRef.current(editor);
   }, [editor, proseJson]);
 
   // Which anchors resolve, reported after every transaction that could have
@@ -234,18 +259,45 @@ export default function AnnotationBodyReader({
     };
   }, [editor]);
 
-  // Posted anchors change when a reply is posted or deleted (router.refresh()).
+  // Posted anchors change when a reply is posted or deleted (router.refresh()),
+  // and highlights as the viewer makes, recolors and finishes them. The list
+  // changes for every note when it does for one, so only a change to this
+  // note's is pushed.
+  const pushedRef = useRef<{ editor: Editor; replyAnchors: AnnotationAnchorInput[]; mine: HighlightView[] } | null>(null);
   useEffect(() => {
     if (!editor) return;
-    setAnnotationAnchors(editor.view, replyAnchors);
-  }, [editor, replyAnchors]);
+    const pushed = pushedRef.current;
+    if (pushed?.editor === editor && pushed.replyAnchors === replyAnchors && sameHighlights(pushed.mine, mine)) return;
+    pushedRef.current = { editor, replyAnchors, mine };
+    setAnnotationAnchors(editor.view, [...replyAnchors, ...highlightAnchorInputs(mine)]);
+  }, [editor, replyAnchors, mine]);
 
-  // The in-progress one changes as the reader drags, and clears when the
-  // composer closes.
+  // Where the highlights here sit, for the byline's list. A note with none has
+  // nothing to say, and most have none.
+  const hasHighlights = mine.length > 0;
   useEffect(() => {
-    if (!editor) return;
-    setPendingAnnotation(editor.view, pending);
-  }, [editor, pending]);
+    if (!editor || !reportPositions || !hasHighlights) return;
+    const report = () => {
+      const positions = new Map<string, number>();
+      for (const [id, range] of getHighlightRanges(editor.state)) positions.set(id, range.from);
+      reportPositions(annotationId, positions);
+    };
+    report();
+    editor.on("transaction", report);
+    return () => {
+      editor.off("transaction", report);
+    };
+  }, [editor, reportPositions, hasHighlights, annotationId]);
+
+  // A click on a highlight (HighlightClick) opens its popover.
+  const setOpenHighlight = highlights?.setOpenId;
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !setOpenHighlight) return;
+    const onHit = (event: Event) => setOpenHighlight((event as CustomEvent<HighlightHitDetail>).detail.ids[0] ?? null);
+    root.addEventListener(HIGHLIGHT_HIT_EVENT, onHit);
+    return () => root.removeEventListener(HIGHLIGHT_HIT_EVENT, onHit);
+  }, [setOpenHighlight]);
 
   // `.prose` on both copies, not just the editor's. Every decoration this
   // surface draws is styled by a rule *scoped under `.prose`* in
@@ -264,13 +316,31 @@ export default function AnnotationBodyReader({
   // whole time — while the same content in the composer, which does carry
   // the class (AnnotationBody.tsx), looked right.
   return (
-    <div className={styles.body}>
+    <div
+      ref={rootRef}
+      onMouseDownCapture={markMouseDownInside}
+      className={styles.body}
+      {...(highlights && !highlights.shown ? { [HIGHLIGHTS_HIDDEN_ATTRIBUTE]: "" } : {})}
+    >
       <div className={`${proseStyles.prose} ${styles.type} ${styles.copy}`} style={{ display: ready ? "none" : "block" }}>
         {staticBody}
       </div>
       <div className={`${proseStyles.prose} ${styles.type} ${styles.copy}`} style={{ display: ready ? "block" : "none" }}>
         <EditorContent editor={editor} />
       </div>
+      {selection.pending && (
+        <NoteSelectionPopover
+          pending={selection.pending}
+          requoted={selection.requoted}
+          popoverRef={selection.popoverRef}
+          onReply={selection.onReply}
+          onHighlight={selection.onHighlight}
+          onDismiss={selection.dismiss}
+        />
+      )}
+      {highlights?.openId && mine.some((h) => h.id === highlights.openId) && (
+        <HighlightPopover key={highlights.openId} containerRef={rootRef} />
+      )}
     </div>
   );
 }

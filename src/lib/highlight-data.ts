@@ -2,8 +2,9 @@ import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { parseSelector, shownQuote, type AnchorSelector } from "@/lib/anchors";
 import { displayNameOf } from "@/lib/display-name";
+import { highlightScopeWhere, type HighlightScope } from "@/lib/highlight-write";
 
-// docs/HIGHLIGHTS.md — the one read of a person's highlights in a doc, for
+// docs/HIGHLIGHTS.md — the one read of a person's highlights in a doc or a note, for
 // the reading view and the MCP server's read alike. It takes an owner, never
 // a viewer: the caller has already run the doc's gate and decided whose
 // highlights these are (the session's person, or a bot's), so there is
@@ -16,7 +17,9 @@ import { displayNameOf } from "@/lib/display-name";
  */
 export type HighlightView = {
   id: string;
-  /** Offsets at the stamp, which the reading view's plugin re-finds in the live doc. */
+  /** The annotation whose body it is in, or null for one in the doc's own text. */
+  noteId: string | null;
+  /** Offsets at the stamp, which the reading view's plugin re-finds in the doc or note as it is now. */
   from: number;
   to: number;
   /** The stored quote: U+FFFC where a chip is, as every stored quote holds it. */
@@ -39,7 +42,7 @@ const HIGHLIGHT_SELECT = {
   createdAt: true,
   createdById: true,
   createdBy: { select: { name: true } },
-  anchor: { select: { anchorFrom: true, anchorTo: true, quotedText: true, selectorKind: true, selector: true } },
+  anchor: { select: { targetAnnotationId: true, anchorFrom: true, anchorTo: true, quotedText: true, selectorKind: true, selector: true } },
 } as const;
 
 type HighlightRow = Prisma.HighlightGetPayload<{ select: typeof HIGHLIGHT_SELECT }>;
@@ -51,6 +54,7 @@ function viewOf(row: HighlightRow, ownerId: string): HighlightView | null {
   const selector = parseSelector(anchor.selectorKind, anchor.selector);
   return {
     id: row.id,
+    noteId: anchor.targetAnnotationId,
     from: anchor.anchorFrom,
     to: anchor.anchorTo,
     quotedText: anchor.quotedText,
@@ -63,10 +67,10 @@ function viewOf(row: HighlightRow, ownerId: string): HighlightView | null {
   };
 }
 
-/** The owner's highlights in a doc, oldest first. */
-export async function highlightsInDoc(ownerId: string, docId: string): Promise<HighlightView[]> {
+/** The owner's highlights in a doc, the notes on it included, or in one note; oldest first. */
+export async function highlightsOf(ownerId: string, scope: HighlightScope): Promise<HighlightView[]> {
   const rows = await prisma.highlight.findMany({
-    where: { ownerId, anchor: { docId } },
+    where: { ownerId, anchor: highlightScopeWhere(scope, "listed") },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: HIGHLIGHT_SELECT,
   });

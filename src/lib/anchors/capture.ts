@@ -18,18 +18,19 @@ import { targetToColumns } from "./target";
 export { captureAnchorInNode } from "./capture-node";
 
 /**
- * A captured doc passage as every anchor table's columns hold it (§20b): the
- * doc as the one target, the `DOC_RANGE` selector, and the stamp the offsets
- * are in. One builder for every consumer, so a link part and a highlight can't
- * come to store the same capture two ways.
+ * A passage captured in a ydoc as every anchor table's columns hold it
+ * (§20b): the doc or annotation whose ydoc it is as the one target, the
+ * `DOC_RANGE` selector, and the stamp, in that ydoc's log, the offsets are in.
+ * One builder for every consumer, so a link part and a highlight can't come to
+ * store the same capture two ways.
  */
-export function docRangeAnchorColumns(
-  docId: string,
+export function ydocRangeAnchorColumns(
+  target: { kind: "doc" | "annotation"; id: string },
   captured: { from: number; to: number; quotedText: string; selector: DocRangeSelector },
   stamp: bigint,
 ) {
   return {
-    ...targetToColumns({ kind: "doc", id: docId }),
+    ...targetToColumns(target),
     selectorKind: "DOC_RANGE" as const,
     anchorFrom: captured.from,
     anchorTo: captured.to,
@@ -37,6 +38,15 @@ export function docRangeAnchorColumns(
     selector: captured.selector as unknown as Prisma.InputJsonValue,
     ydocUpdateId: stamp,
   };
+}
+
+/** `ydocRangeAnchorColumns` for a passage of a doc. */
+export function docRangeAnchorColumns(
+  docId: string,
+  captured: { from: number; to: number; quotedText: string; selector: DocRangeSelector },
+  stamp: bigint,
+) {
+  return ydocRangeAnchorColumns({ kind: "doc", id: docId }, captured, stamp);
 }
 
 /**

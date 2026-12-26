@@ -375,13 +375,14 @@ export async function createDraftAnnotation(
 // not awaited by it; again by a reply's composer on every settled re-point
 // in its parent's body (§13p), or a reload would bring the reply back quoting
 // whatever it was first opened on. A client sends its actions one at a time
-// (Next's action queue), so these land in order and before its Post.
+// (Next's action queue), so these land in order and before its Post. Null
+// takes the draft's passage away, for a reply given back the "none" it had.
 //
 // Captured whichever surface opened the composer — the doc editor included,
 // whose post clears the trio as it writes its mark instead, so the row is
 // still one mechanism or the other once posted. A PDF root's target is not a
 // range and is fixed at creation; its composer is remounted per selection.
-export async function updateDraftAnchor(annotationId: string, anchor: DraftRangeInput): Promise<{ error?: string }> {
+export async function updateDraftAnchor(annotationId: string, anchor: DraftRangeInput | null): Promise<{ error?: string }> {
   const session = await auth();
   if (!session?.user) {
     return { error: "Unauthorized." };
@@ -406,7 +407,7 @@ export async function updateDraftAnchor(annotationId: string, anchor: DraftRange
       : annotation.docId !== null
         ? { kind: "doc", docId: annotation.docId }
         : null;
-  if (!request || !target) {
+  if ((!request && anchor !== null) || !target) {
     return { error: "Invalid anchor." };
   }
 
@@ -416,7 +417,7 @@ export async function updateDraftAnchor(annotationId: string, anchor: DraftRange
   // Conditional on still being a DRAFT at the write, not just at the read
   // above: the capture takes long enough on a large doc for a post or a
   // discard from another tab to land in between.
-  const { stamp, range } = await stampRangeAnchor(target, request, true);
+  const { stamp, range } = request ? await stampRangeAnchor(target, request, true) : { stamp: null, range: null };
   await prisma.annotation.updateMany({
     where: { id: annotationId, status: "DRAFT" },
     data: {
@@ -491,6 +492,10 @@ export async function postAnnotation(opts: {
   // captureAnchorInYdoc does. Never stored as sent either way — §12i's
   // "a request field only, never a column" survives the column's arrival.
   quotedText?: string;
+  // A reply that quotes nothing, said outright. Without it a post that sends
+  // no anchor keeps the one on the draft's row, which can be a passage the
+  // writer has since taken away. Ignored on a root.
+  noAnchor?: boolean;
   // "Post & raise" (PLAN.md §13d) — RAISED is LIVE plus raisedAt stamped,
   // marking the note for the container's authors on /annotations; nothing
   // else about visibility or the mark differs from a plain LIVE post. It
@@ -602,6 +607,7 @@ export async function postAnnotation(opts: {
         opts.anchorTo > opts.anchorFrom
           ? { from: opts.anchorFrom, to: opts.anchorTo, quotedText: opts.quotedText }
           : null,
+      quotesNothing: parentId !== null && opts.noAnchor === true,
     });
   }
 
@@ -633,7 +639,9 @@ export async function postAnnotation(opts: {
   // and self-consistent with each other whatever the document has done
   // since. Never in mark mode: the doc editor sends no anchor only when its
   // selection's text is gone, and that posts document-level.
-  const keepDraftAnchor = !anchorRequested && anchorMode === "columns" && annotation.anchorFrom !== null;
+  // Nor when a reply says it quotes nothing.
+  const quotesNothing = parentId !== null && opts.noAnchor === true;
+  const keepDraftAnchor = !anchorRequested && !quotesNothing && anchorMode === "columns" && annotation.anchorFrom !== null;
 
   // Resolved *before* the status write, unlike the mark below, because it is
   // part of the row rather than a separate document edit: one update, no
@@ -1149,8 +1157,10 @@ async function postFileAnnotation(opts: {
   authorUserId: string;
   /** A reply's selection in its parent's body, as the client read it: verification input only. */
   replyAnchor: { from: number; to: number; quotedText: string } | null;
+  /** The reply says it quotes nothing, so a passage stored on its draft goes. */
+  quotesNothing: boolean;
 }): Promise<PostAnnotationResult> {
-  const { annotationId, fileId, parentId, settled, raise, raisedBy, replyAnchor } = opts;
+  const { annotationId, fileId, parentId, settled, raise, raisedBy, replyAnchor, quotesNothing } = opts;
   const bodyText = settled.bodyText;
 
   // A root annotation may carry a PDF target; a reply never does — its anchor
@@ -1246,7 +1256,7 @@ async function postFileAnnotation(opts: {
       // A reply's anchor into its parent's body, unchanged from the doc side.
       // A reply that sends none keeps whatever its draft stored, which is
       // something only for a reopened draft first opened on a selection; one
-      // that asked and didn't resolve clears it, so the draft's never stands
+      // that asked and didn't resolve, or said it quotes nothing, clears it, so the draft's never stands
       // in for the one requested.
       ...(capturedReply
         ? {
@@ -1265,7 +1275,7 @@ async function postFileAnnotation(opts: {
             // construction, as a doc reply's is.
             ydocUpdateId: parentStamp,
           }
-        : replyAnchor !== null
+        : replyAnchor !== null || quotesNothing
           ? { anchorFrom: null, anchorTo: null, quotedText: "", anchorChips: Prisma.DbNull, ydocUpdateId: null }
           : {}),
     },

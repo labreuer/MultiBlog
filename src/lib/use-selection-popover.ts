@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { Editor } from "@tiptap/react";
 import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/dom";
-import { setPendingAnnotation } from "./pending-annotation-extension";
+import { setPendingAnnotation, type PendingRange } from "./pending-annotation-extension";
 import { findQuoteOccurrences } from "./quote-occurrences";
 import { chipLabelsOf } from "./entity-chips/node";
 import { displayTextBetween } from "./entity-chips/text";
@@ -68,6 +68,8 @@ export function useSelectionPopover({
   externalAnchorPos = null,
   reflowKey,
   versionRef,
+  onRelease,
+  side = "below",
 }: {
   editorRef: RefObject<Editor | null>;
   // Doubles as the region a click counts as "inside", and as the starting
@@ -92,6 +94,15 @@ export function useSelectionPopover({
   // because it takes this hook's `capture` as an input. A ref declared by the
   // caller lets both take it and neither depend on the other.
   versionRef?: RefObject<(() => string) | null>;
+  // Called as the selection is dropped, whatever dropped it; answers what the
+  // "about to be acted on" decoration goes back to showing. For a surface that
+  // draws it for something besides the selection: a note's body, whose open
+  // reply quotes a passage (use-note-selection.ts). Without it, nothing.
+  onRelease?: () => PendingRange;
+  // Which side of the selection the popover opens on, room allowing: below its
+  // last line, or above its first. Above is for a surface with something the
+  // reader is using right under the text.
+  side?: "below" | "above";
 }): SelectionPopover {
   const [pending, setPending] = useState<PendingSelection | null>(null);
   // The open popover's root element — state rather than a ref, so the
@@ -117,7 +128,8 @@ export function useSelectionPopover({
   function release(liveEditor?: Editor | null) {
     setPending(null);
     const target = liveEditor ?? editorRef.current;
-    if (target) setPendingAnnotation(target.view, null);
+    const resting = onRelease?.() ?? null;
+    if (target) setPendingAnnotation(target.view, resting);
   }
 
   function clear(liveEditor?: Editor | null) {
@@ -204,17 +216,19 @@ export function useSelectionPopover({
     if (!pending) return;
     const handleClick = (event: MouseEvent) => {
       if (isMouseDownOutside(event, containerRef.current)) {
-        setPending(null);
-        if (editorRef.current) setPendingAnnotation(editorRef.current.view, null);
+        release();
       }
     };
     document.addEventListener("mousedown", handleClick);
     return () => document.removeEventListener("mousedown", handleClick);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- containerRef/editorRef are stable refs
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- containerRef/editorRef are stable refs, and onRelease reads nothing but refs
   }, [pending]);
 
   // Whichever popover is open is anchored to exactly one document position.
   const anchorPos = externalAnchorPos ?? pending?.to ?? null;
+  // Where the anchor starts: its own line, or the selection's first when the
+  // popover goes above it, so that neither side covers a selected line.
+  const anchorStart = side === "above" && externalAnchorPos === null && pending ? pending.from : anchorPos;
 
   // The one place a popover's position is decided — floating-ui's
   // computePosition against the anchor's *live* coordinates, re-run by
@@ -241,7 +255,7 @@ export function useSelectionPopover({
   // while the popover sits above or below that whole line). Vertical is a
   // *flip* — the opposite choice for the opposite reason: sliding up would
   // drag the popover over the very text it describes. When neither side
-  // fits, flip falls back to the initial below-the-anchor placement and
+  // fits, flip falls back to the initial placement (`side`) and
   // shift's crossAxis clamps it into bounds, accepting the unavoidable
   // overlap — the same clamp that pins a popover whose column scrolled away
   // to the edge it left through, instead of leaving it thousands of pixels
@@ -254,7 +268,7 @@ export function useSelectionPopover({
   // useLayoutEffect plus computePosition's microtask lands the position
   // before the newly mounted popover first paints.
   useLayoutEffect(() => {
-    if (anchorPos === null || popoverEl === null) return;
+    if (anchorPos === null || anchorStart === null || popoverEl === null) return;
     const liveEditor = editorRef.current;
     if (!liveEditor) return;
     let lastRect = new DOMRect(0, 0, 0, 0);
@@ -263,8 +277,9 @@ export function useSelectionPopover({
         const editorNow = editorRef.current;
         if (editorNow) {
           try {
-            const coords = editorNow.view.coordsAtPos(anchorPos);
-            lastRect = new DOMRect(coords.left, coords.top, 0, coords.bottom - coords.top);
+            const end = editorNow.view.coordsAtPos(anchorPos);
+            const start = anchorStart === anchorPos ? end : editorNow.view.coordsAtPos(anchorStart);
+            lastRect = new DOMRect(start.left, start.top, 0, end.bottom - start.top);
           } catch {
             // A position the current document can't resolve (a
             // collaborator's edit mid-render): hold the last spot rather
@@ -279,7 +294,7 @@ export function useSelectionPopover({
     const update = () => {
       void computePosition(reference, popoverEl, {
         strategy: "fixed",
-        placement: "bottom-start",
+        placement: side === "above" ? "top-start" : "bottom-start",
         middleware: [
           offset({ mainAxis: POPOVER_GAP, crossAxis: POPOVER_GAP }),
           flip({ crossAxis: false, boundary, fallbackStrategy: "initialPlacement" }),
@@ -292,7 +307,7 @@ export function useSelectionPopover({
     };
     return autoUpdate(reference, popoverEl, update);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- editorRef/containerRef are stable refs; reflowKey is an opaque "something moved" signal, not read here
-  }, [anchorPos, popoverEl, reflowKey]);
+  }, [anchorPos, anchorStart, side, popoverEl, reflowKey]);
 
   return { pending, capture, clear, reresolve, popoverRef: setPopoverEl };
 }

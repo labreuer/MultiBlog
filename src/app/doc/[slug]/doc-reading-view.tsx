@@ -39,8 +39,8 @@ import { DocPresenceProvider } from "@/components/annotation/doc-presence-contex
 import { DocScrubProvider } from "@/components/DocScrubContext";
 import { MarginNotesProvider, MarginNotesRail } from "@/components/margin-notes/margin-notes-context";
 import TagChips from "@/components/tags/TagChips";
-import { highlightsInDoc } from "@/lib/highlight-data";
-import { HighlightsProvider } from "@/components/highlights/highlights-context";
+import { highlightsOf } from "@/lib/highlight-data";
+import { HighlightsProvider, type HighlightNote } from "@/components/highlights/highlights-context";
 import HighlightsMenu from "@/components/highlights/HighlightsMenu";
 import proseStyles from "@/styles/prose.module.css";
 import styles from "./page.module.css";
@@ -188,10 +188,18 @@ export default async function DocReadingView({
   // derived from two different snapshots.
   const threads = await getDocAnnotationsAsThreads(doc.id);
 
-  // docs/HIGHLIGHTS.md — the viewer's own highlights here, and nobody else's:
-  // the session is a person, whose highlights are theirs and their bots'.
+  // docs/HIGHLIGHTS.md — the viewer's own highlights here and in the notes
+  // below, and nobody else's: the session is a person, whose highlights are theirs and their bots'.
   // Behind this page's gate, so nothing re-checks the doc.
-  const highlights = await highlightsInDoc(user.id, doc.id);
+  const highlights = await highlightsOf(user.id, { docId: doc.id });
+  const highlightNotes: HighlightNote[] = threads.flatMap((thread) =>
+    thread.comments.map((note) => ({
+      id: note.id,
+      parentId: note.parentAnnotationId,
+      name: note.displayName,
+      deleted: note.deletedByUserId !== null,
+    })),
+  );
 
   // docs/ANCHORED_LINKS.md — a ?sel= page resolves the link it names, per
   // viewer. Outside the `gated` memo on purpose: the memo keys on its
@@ -293,7 +301,7 @@ export default async function DocReadingView({
                       on the next anchor push (annotation-highlight-extension.ts),
                       which never comes. Remounting also retires the same-class
                       staleness in ready/synced and in DocView's scrub state. */}
-                  <HighlightsProvider key={doc.id} docId={doc.id} initial={highlights}>
+                  <HighlightsProvider key={doc.id} docId={doc.id} initial={highlights} notes={highlightNotes}>
                     <ChipSurfaceProvider doc={doc.id} initial={chipInputs}>
                       <DocView
                         key={doc.id}
@@ -385,8 +393,11 @@ export default async function DocReadingView({
                         }
                       />
                     </ChipSurfaceProvider>
+                    {/* Inside the provider, since the notes' own bodies are
+                        highlighted too. Keyed as a Server Component with a
+                        sibling handed to a client one must be (CLAUDE.md). */}
+                    <AnnotationSection key="annotations" docId={doc.id} threads={threads} />
                   </HighlightsProvider>
-                  <AnnotationSection docId={doc.id} threads={threads} />
                 </div>
                 <MarginNotesRail className={styles.rail} />
               </div>

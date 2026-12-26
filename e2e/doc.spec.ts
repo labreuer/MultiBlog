@@ -20,6 +20,7 @@ import {
   annotationEditor,
   deleteTextInBody,
   selectTextInBody,
+  replyToTextInAnnotation,
   selectTextInAnnotation,
   waitForDocCollabReady,
   statusLine,
@@ -505,8 +506,8 @@ test.describe("annotations", () => {
     await readerPage.goto(`/doc/${sharedDoc.slug}`);
     await expect(readerPage.getByRole("textbox", { name: "Annotation" }).first()).toBeVisible();
 
-    // The gesture: no Reply click anywhere in this test.
-    await selectTextInAnnotation(readerPage, "middle clause");
+    // The gesture: select a passage, and Reply in the popover it opens.
+    await replyToTextInAnnotation(readerPage, "middle clause");
     await expect(annotationEditor(readerPage)).toBeVisible({ timeout: 15_000 });
 
     // The selected passage is *visibly* marked, not merely decorated in the

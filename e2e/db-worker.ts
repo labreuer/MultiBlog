@@ -2441,6 +2441,51 @@ export async function getReplyAnchorFacts(parentId: string): Promise<ReplyAnchor
   }
 }
 
+export type HighlightFacts = {
+  id: string;
+  ownerEmail: string;
+  /** The annotation it is in, or null for the doc's own text. */
+  noteId: string | null;
+  quotedText: string;
+  /** What its offsets hold in its target's ydoc at its stamp. */
+  textAtStamp: string;
+};
+
+/** Every highlight in a doc and in the notes on it (docs/HIGHLIGHTS.md), oldest first. */
+export async function getTestHighlights(docId: string): Promise<HighlightFacts[]> {
+  const rows = await prisma.highlightAnchor.findMany({
+    where: { OR: [{ docId }, { targetAnnotation: { docId } }] },
+    orderBy: { highlight: { createdAt: "asc" } },
+    select: {
+      targetAnnotationId: true,
+      anchorFrom: true,
+      anchorTo: true,
+      quotedText: true,
+      ydocUpdateId: true,
+      highlight: { select: { id: true, owner: { select: { email: true } } } },
+    },
+  });
+  return Promise.all(
+    rows.map(async (row) => {
+      const note = row.targetAnnotationId;
+      const ydoc = await materializeYdocAt(note ? ydocIdForAnnotation(note) : ydocIdForDoc(docId), row.ydocUpdateId!);
+      try {
+        const json = TiptapTransformer.extensions(note ? annotationContentExtensions : docContentExtensions).fromYdoc(ydoc, "default");
+        const node = (note ? pmAnnotationContentSchema : pmDocContentSchema).nodeFromJSON(json);
+        return {
+          id: row.highlight.id,
+          ownerEmail: row.highlight.owner.email,
+          noteId: note,
+          quotedText: row.quotedText,
+          textAtStamp: node.textBetween(row.anchorFrom!, row.anchorTo!, " "),
+        };
+      } finally {
+        ydoc.destroy();
+      }
+    }),
+  );
+}
+
 export type AnnotationVersionFacts = {
   revisionNo: number;
   bodyText: string;
@@ -4748,6 +4793,7 @@ const handlers = {
   applyTestAnnotationMark,
   createTestAnnotation,
   getReplyAnchorFacts,
+  getTestHighlights,
   getAnnotationEditFacts,
   backdateAnnotationPosting,
   setAnnotationEditingSince,

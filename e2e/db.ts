@@ -37,6 +37,7 @@ import type {
   CommentFacts,
   AnnotationEditFacts,
   ReplyAnchorFacts,
+  HighlightFacts,
   CommentQuoteFacts,
 } from "./db-worker";
 
@@ -70,6 +71,7 @@ export type {
   AnnotationEditFacts,
   AnnotationVersionFacts,
   ReplyAnchorFacts,
+  HighlightFacts,
   CommentQuoteFacts,
 } from "./db-worker";
 export { TEST_PASSWORD, ADMIN_EMAIL, uniqueEmail, uniqueTitle, docFromText } from "./naming";
@@ -370,6 +372,9 @@ export const setAnnotationEditingSince = (
 export const getReplyAnchorFacts = (
   ...args: Parameters<DbHandlers["getReplyAnchorFacts"]>
 ): Promise<ReplyAnchorFacts | null> => call("getReplyAnchorFacts", ...args);
+
+export const getTestHighlights = (...args: Parameters<DbHandlers["getTestHighlights"]>): Promise<HighlightFacts[]> =>
+  call("getTestHighlights", ...args);
 
 export const createTestAnnotation = (
   ...args: Parameters<DbHandlers["createTestAnnotation"]>

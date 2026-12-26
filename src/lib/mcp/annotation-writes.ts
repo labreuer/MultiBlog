@@ -208,29 +208,40 @@ export async function anchorInDoc(
   };
 }
 
-/** A reply's anchor in its parent's body, at the parent's newest settled version — what the replier was reading. */
-async function anchorInParent(parentId: string, quote: QuoteInput) {
-  const stamp = await parentSettledMark(parentId);
+type NoteState = { stamp: bigint; node: PMNode; chips: Parameters<typeof findOne>[1] };
+
+/** A note's body at its newest settled version — what its reader is reading — for quotes to be found in. */
+export async function noteAnchorState(noteId: string): Promise<NoteState> {
+  const stamp = await parentSettledMark(noteId);
   if (stamp === null) throw invalid("That annotation's body has no settled version to quote.");
-  const doc = await materializeYdocAt(ydocIdForAnnotation(parentId), stamp);
+  const doc = await materializeYdocAt(ydocIdForAnnotation(noteId), stamp);
   try {
     const json = TiptapTransformer.extensions(annotationContentExtensions).fromYdoc(doc, "default") as JSONContent;
     // The parent's chips as a thread read shows them, so a quote of one lands.
     const inputs = await chipInputsForBody(json);
     const chips = { labels: chipLabels(json, inputs), markdown: chipMarkdowns(chipsInJSON(json), inputs.styles, inputs.context) };
-    const captured = findOne(pmAnnotationContentSchema.nodeFromJSON(json), chips, await withQuoteChips(quote), () => ({}));
-    return {
-      stamp,
-      from: captured.from,
-      to: captured.to,
-      quotedText: captured.quotedText,
-      shown: captured.shown,
-      selector: captured.selector,
-      ...(captured.chipsNow ? { chipsNow: captured.chipsNow } : {}),
-    };
+    return { stamp, node: pmAnnotationContentSchema.nodeFromJSON(json), chips };
   } finally {
     doc.destroy();
   }
+}
+
+/**
+ * A quote's anchor in a note's body: an anchored reply's in its parent, or a
+ * highlight's (docs/HIGHLIGHTS.md). A call with several quotes loads the state
+ * once and hands it to each.
+ */
+export async function anchorInNote({ stamp, node, chips }: NoteState, quote: QuoteInput) {
+  const captured = findOne(node, chips, await withQuoteChips(quote), () => ({}));
+  return {
+    stamp,
+    from: captured.from,
+    to: captured.to,
+    quotedText: captured.quotedText,
+    shown: captured.shown,
+    selector: captured.selector,
+    ...(captured.chipsNow ? { chipsNow: captured.chipsNow } : {}),
+  };
 }
 
 export async function annotateFor(ctx: McpContext, input: QuoteInput & { on: string; body: string }): Promise<ToolResult> {
@@ -257,7 +268,7 @@ export async function annotateFor(ctx: McpContext, input: QuoteInput & { on: str
   if (!quoted) {
     anchor = { kind: "none", stamp: container.kind === "doc" ? await docLogTail(container.doc.id) : null };
   } else if (parent) {
-    const at = await anchorInParent(parent.id, input);
+    const at = await anchorInNote(await noteAnchorState(parent.id), input);
     anchor = { kind: "range", stamp: at.stamp, from: at.from, to: at.to, quotedText: at.quotedText, chips: at.selector.chips };
     passage = { text: at.shown, ...(at.chipsNow ? { chipsNow: at.chipsNow } : {}) };
   } else if (container.kind === "doc") {

@@ -114,7 +114,7 @@ function reportHighlightPositions(target: Editor, highlights: ReturnType<typeof 
   if (!highlights || scrubbed) return;
   const positions = new Map<string, number>();
   for (const [id, range] of getHighlightRanges(target.state)) positions.set(id, range.from);
-  highlights.reportPositions(positions);
+  highlights.reportPositions(null, positions);
 }
 
 // The reading view at /doc/[slug] (PLAN.md §12g): live doc content, where
@@ -259,7 +259,9 @@ export default function DocReadingBody({
   const openParts = useOpenLinkParts("doc", docId);
   // The viewer's highlights ride the same list, hidden or not: hiding is a
   // class on the container, so the list keeps its places while hidden.
-  const highlightList = highlights?.highlights;
+  // Those in the doc's own text: one in a note is painted by that note's body.
+  const listed = highlights?.highlights;
+  const highlightList = useMemo(() => listed?.filter((h) => h.noteId === null), [listed]);
   const allAnchors = useMemo(() => {
     const extra = [
       ...anchoredLinkAnchorInputs(openParts, "draft-link"),
@@ -386,7 +388,7 @@ export default function DocReadingBody({
           onCancel={() => selection.clear()}
         />
       )}
-      {highlights?.openId && <HighlightPopover key={highlights.openId} containerRef={containerRef} />}
+      {highlights?.openId && highlightList?.some((h) => h.id === highlights.openId) && <HighlightPopover key={highlights.openId} containerRef={containerRef} />}
     </div>
   );
 }

@@ -1,15 +1,24 @@
 "use server";
 
 import { auth } from "@/lib/auth";
-import { actorFromSessionUser } from "@/lib/actor";
+import { actorFromSessionUser, type Actor } from "@/lib/actor";
 import { ApiError } from "@/lib/api/errors";
-import { captureAnchorInYdoc, docRangeAnchorColumns } from "@/lib/anchors/capture";
+import { captureAnchorInYdoc, docRangeAnchorColumns, ydocRangeAnchorColumns } from "@/lib/anchors/capture";
+import { parentSettledMark } from "@/lib/annotation-settle";
 import { resolveCaptureStamp, scrubbedCaptureStamp } from "@/lib/capture-stamp";
 import { highlightsByIds, type HighlightView } from "@/lib/highlight-data";
-import { assertMayHighlightDoc, createHighlights, removeHighlights, setHighlightColor, setHighlightNote } from "@/lib/highlight-write";
+import {
+  assertMayHighlightDoc,
+  assertMayHighlightNote,
+  createHighlights,
+  type HighlightAnchorRow,
+  removeHighlights,
+  setHighlightColor,
+  setHighlightNote,
+} from "@/lib/highlight-write";
 import { parseHighlightColor } from "@/lib/highlight-color";
-import { docContentExtensions, pmDocContentSchema } from "@/lib/tiptap-schema";
-import { ydocIdForDoc } from "@/lib/ydoc-names";
+import { annotationContentExtensions, docContentExtensions, pmAnnotationContentSchema, pmDocContentSchema } from "@/lib/tiptap-schema";
+import { ydocIdForAnnotation, ydocIdForDoc } from "@/lib/ydoc-names";
 
 // docs/HIGHLIGHTS.md — the reading view's front door onto
 // src/lib/highlight-write.ts, which holds the gate and the owner rule; the
@@ -37,6 +46,23 @@ function idList(value: unknown): string[] {
   return value.filter((id): id is string => typeof id === "string" && id !== "").slice(0, 1000);
 }
 
+/** A selection out of whatever JSON the client sent: named fields only, never a Prisma write's data. */
+function partOf(part: unknown): { from: number; to: number; quotedText: string } {
+  const given = typeof part === "object" && part !== null ? (part as Record<string, unknown>) : {};
+  return {
+    from: Number(given.from),
+    to: Number(given.to),
+    quotedText: typeof given.quotedText === "string" ? given.quotedText : "",
+  };
+}
+
+/** Writes one captured passage as the actor's highlight, and answers it as the surface lists it. */
+async function saved(actor: Actor, anchor: HighlightAnchorRow, color: unknown): Promise<{ highlight?: HighlightView; error?: string }> {
+  const created = await createHighlights(actor, [{ anchor, note: null, color: parseHighlightColor(color) ?? null }]);
+  const [highlight] = await highlightsByIds(created.ownerId, created.ids);
+  return highlight ? { highlight } : { error: "The highlight was saved but couldn't be read back; reload to see it." };
+}
+
 /**
  * Highlights one selection in a doc, captured and verified *now* against the
  * version it was read at (§12i's trust rule: what lands in `quoted_text` is
@@ -58,10 +84,6 @@ export async function addHighlight(
 ): Promise<{ highlight?: HighlightView; error?: string }> {
   const actor = await sessionActor();
   if (typeof docId !== "string" || docId === "") throw new Error("Malformed doc.");
-  // Named fields only: what a client sends is never a Prisma write's data.
-  const from = Number(part?.from);
-  const to = Number(part?.to);
-  const quotedText = typeof part?.quotedText === "string" ? part.quotedText : "";
   try {
     await assertMayHighlightDoc(actor, docId);
     const ydocId = ydocIdForDoc(docId);
@@ -74,18 +96,46 @@ export async function addHighlight(
       throughUpdateId: stamp,
       extensions: docContentExtensions,
       schema: pmDocContentSchema,
-      from,
-      to,
-      quotedText,
+      ...partOf(part),
     });
     if (!captured) {
       return { error: "The selected passage couldn't be highlighted — the document may have changed under the selection." };
     }
-    const created = await createHighlights(actor, [
-      { anchor: docRangeAnchorColumns(docId, captured, stamp), note: null, color: parseHighlightColor(color) ?? null },
-    ]);
-    const [highlight] = await highlightsByIds(created.ownerId, created.ids);
-    return highlight ? { highlight } : { error: "The highlight was saved but couldn't be read back; reload to see it." };
+    return await saved(actor, docRangeAnchorColumns(docId, captured, stamp), color);
+  } catch (err) {
+    return refusal(err);
+  }
+}
+
+/**
+ * Highlights one selection in a note's body, as `addHighlight` does one in a
+ * doc's text. The stamp is the note's newest settled version, which is what
+ * its reader is shown (`parentSettledMark`, an anchored reply's own rule), so
+ * the client has no version to send. A card still showing an earlier one has
+ * its passage re-found in the newest, or refused.
+ */
+export async function addNoteHighlight(
+  noteId: string,
+  part: { from: number; to: number; quotedText: string },
+  color?: string,
+): Promise<{ highlight?: HighlightView; error?: string }> {
+  const actor = await sessionActor();
+  if (typeof noteId !== "string" || noteId === "") throw new Error("Malformed annotation.");
+  try {
+    await assertMayHighlightNote(actor, noteId);
+    const stamp = await parentSettledMark(noteId);
+    if (stamp === null) return { error: "This annotation can't be highlighted yet." };
+    const captured = await captureAnchorInYdoc({
+      ydocId: ydocIdForAnnotation(noteId),
+      throughUpdateId: stamp,
+      extensions: annotationContentExtensions,
+      schema: pmAnnotationContentSchema,
+      ...partOf(part),
+    });
+    if (!captured) {
+      return { error: "The selected passage couldn't be highlighted — the annotation may have changed since this page loaded." };
+    }
+    return await saved(actor, ydocRangeAnchorColumns({ kind: "annotation", id: noteId }, captured, stamp), color);
   } catch (err) {
     return refusal(err);
   }
@@ -93,13 +143,13 @@ export async function addHighlight(
 
 /**
  * Done, or Clear all: removes the viewer's highlights among `ids` in this
- * doc. The ids are the list the viewer was shown, never "every one in the
+ * doc and the notes on it. The ids are the list the viewer was shown, never "every one in the
  * doc", so a highlight made since the page loaded stays.
  */
 export async function removeHighlightsInDoc(docId: string, ids: string[]): Promise<void> {
   const actor = await sessionActor();
   if (typeof docId !== "string" || docId === "") return;
-  await removeHighlights(actor, idList(ids), docId);
+  await removeHighlights(actor, idList(ids), { docId });
 }
 
 /** Sets or clears one of the viewer's highlights' note. */

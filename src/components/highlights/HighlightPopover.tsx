@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/dom";
 import { HIGHLIGHT_NOTE_MAX_LENGTH } from "@/lib/highlight-note";
 import { HIGHLIGHT_PRESETS, highlightLayer, isCustomHighlightColor, parseHighlightColor } from "@/lib/highlight-color";
@@ -13,7 +14,9 @@ import styles from "./Highlights.module.css";
 // it when that wasn't the viewer, and Done. Placed by floating-ui against the
 // highlight's first span, found by id on every measure rather than held: the
 // live tap replaces the article's DOM on each remote update, so a held element
-// would be a detached one a keystroke later. The caller keys it on the open
+// would be a detached one a keystroke later. Rendered into <body>, since a
+// note's body sits in a box that masks whatever it holds, a fixed child
+// included (ClampedBody). `containerRef` is the body its highlight is in. The caller keys it on the open
 // highlight's id, so opening another starts with no edit or error carried over.
 //
 // Its color is chosen here and only here: the selection's Highlight button
@@ -137,7 +140,7 @@ export default function HighlightPopover({ containerRef }: { containerRef: RefOb
     });
   }
 
-  return (
+  return createPortal(
     <div ref={popoverRef} className={styles.popover} data-testid="highlight-popover" role="dialog" aria-label="Highlight">
       {editing ? (
         <textarea
@@ -216,6 +219,7 @@ export default function HighlightPopover({ containerRef }: { containerRef: RefOb
         )}
       </div>
       {error && <p className={composerStyles.error}>{error}</p>}
-    </div>
+    </div>,
+    document.body,
   );
 }

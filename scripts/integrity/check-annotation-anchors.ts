@@ -538,7 +538,11 @@ async function main() {
     await prisma.anchoredLinkAnchor.findMany({ where: docId ? { docId } : {}, select: PART_ANCHOR_SELECT }),
   );
   const highlightWalk = await checkPartAnchors(
-    await prisma.highlightAnchor.findMany({ where: docId ? { docId } : {}, select: PART_ANCHOR_SELECT }),
+    await prisma.highlightAnchor.findMany({
+      // Under --doc, the highlights in the doc's notes too.
+      where: docId ? { OR: [{ docId }, { targetAnnotation: { docId } }] } : {},
+      select: PART_ANCHOR_SELECT,
+    }),
   );
   // A highlight with no anchor row is one the trigger in migration
   // 20261210183058_highlights should have deleted with it: it shows nowhere and

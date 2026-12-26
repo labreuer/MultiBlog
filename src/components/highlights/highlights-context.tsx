@@ -1,33 +1,38 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { addHighlight, editHighlightColor, editHighlightNote, removeHighlightsInDoc } from "@/app/actions/highlights";
+import { addHighlight, addNoteHighlight, editHighlightColor, editHighlightNote, removeHighlightsInDoc } from "@/app/actions/highlights";
 import { parseHighlightColor } from "@/lib/highlight-color";
 import type { HighlightView } from "@/lib/highlight-data";
 
-// docs/HIGHLIGHTS.md — the viewer's highlights on the doc being read, shared
-// by the three things that show them: the reading body (paint, click, the
-// selection's Highlight button), the popover a click opens, and the byline's
-// list. A context rather than a module store (open-link-store.ts) because
-// all three sit under one provider in doc-reading-view.tsx; seeded from the
+// docs/HIGHLIGHTS.md — the viewer's highlights on the doc being read and in
+// the notes on it, shared by what shows them: the reading body and each note's
+// (paint, click, the selection's Highlight button), the popover a click opens,
+// and the byline's list. A context rather than a module store (open-link-store.ts) because
+// all of them sit under one provider in doc-reading-view.tsx; seeded from the
 // server's read, and from then on the actions' answers are the whole
 // delivery — nothing revalidates.
 
 export type HighlightPart = { from: number; to: number; quotedText: string };
 
+/**
+ * One note on the page, for a highlight in it to be named, ordered and jumped
+ * to. A deleted one is here for its replies' sake: its card can be collapsed
+ * over them.
+ */
+export type HighlightNote = { id: string; parentId: string | null; name: string; deleted: boolean };
+
 type HighlightsValue = {
   docId: string;
+  /** The doc's own and its notes', less those in a note the page doesn't show. */
   highlights: HighlightView[];
+  /** The page's notes, thread by thread in the order they were posted. */
+  notes: readonly HighlightNote[];
   /** Whether highlights are drawn in the text; the reader's, for this visit. */
   shown: boolean;
   setShown: (shown: boolean) => void;
-  /**
-   * Where each highlight sits in the live text (its `from`), for the list's
-   * order; one absent from it has lost its passage. Null until the reading
-   * body has resolved them once.
-   */
-  positions: ReadonlyMap<string, number> | null;
-  reportPositions: (positions: ReadonlyMap<string, number>) => void;
+  /** Where a body's highlights sit in it (each one's `from`): the doc's for null, or a note's. */
+  reportPositions: (noteId: string | null, positions: ReadonlyMap<string, number>) => void;
   /** The highlight whose popover is open, or null. */
   openId: string | null;
   setOpenId: (id: string | null) => void;
@@ -37,6 +42,8 @@ type HighlightsValue = {
    * offsets are in; null at the live end.
    */
   add: (part: HighlightPart, atVersion: string | null, scrubUpdateId: string | null) => Promise<string | null>;
+  /** `add` for a passage of a note's body, which has no version to name (`addNoteHighlight`). */
+  addInNote: (noteId: string, part: HighlightPart) => Promise<string | null>;
   /** Rejects when the server couldn't be reached or refused; the list is unchanged then. */
   remove: (id: string) => Promise<void>;
   /** Removes exactly the highlights listed now; one made since the page loaded, never shown, stays. */
@@ -51,6 +58,31 @@ type HighlightsValue = {
 };
 
 const HighlightsContext = createContext<HighlightsValue | null>(null);
+
+/**
+ * Each body's highlights' positions as last reported, by note id, and "" for
+ * the doc's own text. A context of its own, read by the byline's list alone:
+ * every note reports as it mounts, and in the value above each report would
+ * re-render every other note.
+ *
+ * A highlight missing from its body's report has lost its passage. A body that
+ * hasn't reported (its card is collapsed) says nothing about its highlights.
+ */
+type PositionsByBody = ReadonlyMap<string, ReadonlyMap<string, number>>;
+const NO_POSITIONS: PositionsByBody = new Map();
+const PositionsContext = createContext<PositionsByBody>(NO_POSITIONS);
+
+/** Where one highlight sits in its body, "lost", or null while its body hasn't said. */
+export function useHighlightPlace(): (highlight: HighlightView) => number | "lost" | null {
+  const positions = useContext(PositionsContext);
+  return useCallback(
+    (highlight) => {
+      const body = positions.get(highlight.noteId ?? "");
+      return body ? (body.get(highlight.id) ?? "lost") : null;
+    },
+    [positions],
+  );
+}
 
 /**
  * What `add` and `editNote` answer when the action threw rather than refused:
@@ -90,40 +122,67 @@ export function useHighlights(): HighlightsValue | null {
   return useContext(HighlightsContext);
 }
 
-function samePositions(a: ReadonlyMap<string, number> | null, b: ReadonlyMap<string, number>): boolean {
+function samePositions(a: ReadonlyMap<string, number> | undefined, b: ReadonlyMap<string, number>): boolean {
   if (!a || a.size !== b.size) return false;
   for (const [id, pos] of b) if (a.get(id) !== pos) return false;
   return true;
 }
 
-export function HighlightsProvider({ docId, initial, children }: { docId: string; initial: HighlightView[]; children: ReactNode }) {
-  const [highlights, setHighlights] = useState(initial);
+export function HighlightsProvider({
+  docId,
+  initial,
+  notes,
+  children,
+}: {
+  docId: string;
+  initial: HighlightView[];
+  notes: HighlightNote[];
+  children: ReactNode;
+}) {
+  const [held, setHighlights] = useState(initial);
   const [shown, setShown] = useState(true);
-  const [positions, setPositions] = useState<ReadonlyMap<string, number> | null>(null);
+  const [positions, setPositions] = useState(NO_POSITIONS);
   const [openId, setOpenId] = useState<string | null>(null);
+
+  // `notes` is the page's, so it follows a refresh where `held` doesn't: a note
+  // deleted since the load takes its highlights out of the list with it.
+  const highlights = useMemo(() => {
+    const live = new Set(notes.flatMap((note) => (note.deleted ? [] : [note.id])));
+    return held.filter((h) => h.noteId === null || live.has(h.noteId));
+  }, [held, notes]);
 
   // Reported on every content push; a new map only when something moved, so
   // a remote keystroke elsewhere in the doc re-renders nothing here.
-  const reportPositions = useCallback((next: ReadonlyMap<string, number>) => {
-    setPositions((current) => (samePositions(current, next) ? current : next));
+  const reportPositions = useCallback((noteId: string | null, next: ReadonlyMap<string, number>) => {
+    const body = noteId ?? "";
+    setPositions((current) => (samePositions(current.get(body), next) ? current : new Map(current).set(body, next)));
+  }, []);
+
+  /** Puts an action's answer in the list, or gives its message. */
+  const accept = useCallback(async (action: () => ReturnType<typeof addHighlight>): Promise<string | null> => {
+    let result: Awaited<ReturnType<typeof addHighlight>>;
+    try {
+      result = await action();
+    } catch {
+      return UNREACHABLE;
+    }
+    if (result.error || !result.highlight) return result.error ?? "That passage couldn't be highlighted.";
+    const added = result.highlight;
+    // A passage already highlighted comes back as that highlight (`createHighlights`).
+    setHighlights((current) => (current.some((h) => h.id === added.id) ? current : [...current, added]));
+    setShown(true);
+    return null;
   }, []);
 
   const add = useCallback(
-    async (part: HighlightPart, atVersion: string | null, scrubUpdateId: string | null) => {
-      let result: Awaited<ReturnType<typeof addHighlight>>;
-      try {
-        result = await addHighlight(docId, part, atVersion ?? undefined, scrubUpdateId ?? undefined, lastColor() ?? undefined);
-      } catch {
-        return UNREACHABLE;
-      }
-      if (result.error || !result.highlight) return result.error ?? "That passage couldn't be highlighted.";
-      const added = result.highlight;
-      // A passage already highlighted comes back as that highlight (`createHighlights`).
-      setHighlights((current) => (current.some((h) => h.id === added.id) ? current : [...current, added]));
-      setShown(true);
-      return null;
-    },
-    [docId],
+    (part: HighlightPart, atVersion: string | null, scrubUpdateId: string | null) =>
+      accept(() => addHighlight(docId, part, atVersion ?? undefined, scrubUpdateId ?? undefined, lastColor() ?? undefined)),
+    [accept, docId],
+  );
+
+  const addInNote = useCallback(
+    (noteId: string, part: HighlightPart) => accept(() => addNoteHighlight(noteId, part, lastColor() ?? undefined)),
+    [accept],
   );
 
   const remove = useCallback(
@@ -171,8 +230,12 @@ export function HighlightsProvider({ docId, initial, children }: { docId: string
   }, []);
 
   const value = useMemo(
-    () => ({ docId, highlights, shown, setShown, positions, reportPositions, openId, setOpenId, add, remove, clear, editNote, setColor }),
-    [docId, highlights, shown, positions, reportPositions, openId, add, remove, clear, editNote, setColor],
+    () => ({ docId, highlights, notes, shown, setShown, reportPositions, openId, setOpenId, add, addInNote, remove, clear, editNote, setColor }),
+    [docId, highlights, notes, shown, reportPositions, openId, add, addInNote, remove, clear, editNote, setColor],
   );
-  return <HighlightsContext.Provider value={value}>{children}</HighlightsContext.Provider>;
+  return (
+    <HighlightsContext.Provider value={value}>
+      <PositionsContext.Provider value={positions}>{children}</PositionsContext.Provider>
+    </HighlightsContext.Provider>
+  );
 }

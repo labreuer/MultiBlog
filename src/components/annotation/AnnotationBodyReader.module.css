@@ -51,3 +51,19 @@
 .copy :global(.tiptap) > :last-child {
   margin-bottom: 0;
 }
+
+/* docs/HIGHLIGHTS.md — the viewer's highlights in a note, drawn as
+   DocReadingBody.module.css draws the doc's, which says why the wash is a
+   background *image* and why it is set at (0,4,0): here `.body`, `.type`, the
+   class and the attribute, over prose.module.css's `background` shorthands. */
+.body .type :global(.doc-highlight[data-highlight-ids]) {
+  background-image: var(--highlight-paint, linear-gradient(var(--highlight), var(--highlight)));
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  cursor: pointer;
+}
+
+.body[data-highlights-hidden] .type :global(.doc-highlight[data-highlight-ids]) {
+  background-image: none;
+  cursor: auto;
+}

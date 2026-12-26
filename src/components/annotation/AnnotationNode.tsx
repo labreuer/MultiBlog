@@ -18,7 +18,8 @@ import { isAdmin as isAdminRole } from "@/lib/role-checks";
 import LocalTime from "../LocalTime";
 import EditHistory from "../EditHistory";
 import ClampedBody, { countWords } from "../ClampedBody";
-import AnnotationBodyReader, { type BodySelection } from "./AnnotationBodyReader";
+import AnnotationBodyReader from "./AnnotationBodyReader";
+import type { BodySelection, NoteReply } from "./use-note-selection";
 import LiveAnnotationComposer from "./LiveAnnotationComposer";
 import AnnotationEditSession from "./AnnotationEditSession";
 import AnnotationVersionBody from "./AnnotationVersionBody";
@@ -122,9 +123,9 @@ type Props = {
   depth?: number;
 };
 
-// How long a selection has to stop changing before it is worth a DRAFT row
-// (PLAN.md §13p). Long enough that dragging across a sentence is one row and
-// not thirty; short enough that it still reads as "selecting opened a reply".
+// How long a selection has to stop changing before an open reply's DRAFT row is
+// told what it quotes now (PLAN.md §13p), so that dragging across a sentence is
+// one write and not thirty.
 const SELECTION_SETTLE_MS = 300;
 
 // Clicking a highlighted range inside an annotation's body scrolls to the
@@ -192,9 +193,8 @@ export default function AnnotationNode({ annotation, target, quoteLost, depth = 
   const [replyPending, startReplyTransition] = useTransition();
   const [replyError, setReplyError] = useState<string | null>(null);
   // PLAN.md §13p — the range in *this* annotation's body that the open (or
-  // about-to-open) reply quotes. Set the instant a selection is made, so the
-  // decoration appears with no wait; the draft row it eventually belongs to
-  // is created on the debounce below.
+  // opening) reply quotes. Set as Reply is chosen for a selection, and by each
+  // selection made while the reply is open.
   const [replyAnchor, setReplyAnchor] = useState<BodySelection | null>(null);
   const [posted, setPosted] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -245,17 +245,16 @@ export default function AnnotationNode({ annotation, target, quoteLost, depth = 
   // out of static rendering (SiteHeader's own note says why that matters
   // here), and the href wants only the path anyway.
   const pathname = usePathname();
-  // PLAN.md §13p — the DRAFT row a selection eventually opens waits for the
-  // selection to settle, so the timer that decides "settled" needs somewhere
-  // to live. Declared up here with the other hooks, above the early return
-  // below, since hook order has to be identical on every render — including
-  // the renders where this node collapses to nothing.
-  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // PLAN.md §13p — an open reply's row is told of a new selection once it has
+  // settled, so the timer that decides "settled" needs somewhere to live.
+  // Declared up here with the other hooks, above the early return below, since
+  // hook order has to be identical on every render — including the renders
+  // where this node collapses to nothing.
+  const storeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Whether a reply draft exists *or is on its way*: set the moment one is
   // asked for, cleared when it closes or the ask fails. Not `replyDraft`,
-  // which stays null until createDraftAnnotation answers — a selection that
-  // changes in that window (a drag held still past the settle time, then
-  // carried on) would otherwise open a second draft beside the first.
+  // which stays null until createDraftAnnotation answers — a second ask in
+  // that window would otherwise open a second draft beside the first.
   const replyOpenRef = useRef(false);
   // The reply's anchor as of the newest selection, as its DRAFT row last
   // stored it, and that row's id once it exists. Refs rather than state: the
@@ -266,7 +265,7 @@ export default function AnnotationNode({ annotation, target, quoteLost, depth = 
   const replyDraftIdRef = useRef<string | null>(null);
   useEffect(
     () => () => {
-      if (openTimerRef.current) clearTimeout(openTimerRef.current);
+      if (storeTimerRef.current) clearTimeout(storeTimerRef.current);
     },
     [],
   );
@@ -429,17 +428,18 @@ export default function AnnotationNode({ annotation, target, quoteLost, depth = 
   // reload, which would otherwise bring the reply back unanchored, or quoting
   // whatever it was first opened on (updateDraftAnchor). Once as the row
   // appears and then once per settled selection, not per drag step, and
-  // best-effort: a failure costs only that copy.
+  // best-effort: a failure costs only that copy. Null when the reply was given
+  // back "no passage" (`bodyReply.restore`).
   const storeReplyAnchor = () => {
     const id = replyDraftIdRef.current;
     const anchor = replyAnchorRef.current;
-    if (!id || !anchor || anchor === storedReplyAnchorRef.current) return;
+    if (!id || anchor === storedReplyAnchorRef.current) return;
     storedReplyAnchorRef.current = anchor;
     updateDraftAnchor(id, anchor).catch(() => {});
   };
 
   const openReply = () => {
-    if (openTimerRef.current) clearTimeout(openTimerRef.current);
+    if (storeTimerRef.current) clearTimeout(storeTimerRef.current);
     if (replyOpenRef.current) return;
     replyOpenRef.current = true;
     setReplyError(null);
@@ -447,6 +447,9 @@ export default function AnnotationNode({ annotation, target, quoteLost, depth = 
       const result = await createDraftAnnotation(target, annotation.id);
       if ("error" in result) {
         replyOpenRef.current = false;
+        // Or the next reply, opened from the plain button, would quote it.
+        replyAnchorRef.current = null;
+        setReplyAnchor(null);
         setReplyError(result.error);
         return;
       }
@@ -457,33 +460,46 @@ export default function AnnotationNode({ annotation, target, quoteLost, depth = 
     });
   };
 
-  // PLAN.md §13p — selecting text in this annotation's body *is* the request
-  // to reply to it, the same way selecting text in the doc is the request to
-  // annotate the doc. Two states, and the difference between them is the
-  // whole feature:
+  // PLAN.md §13p — what a selection in this annotation's body can do about a
+  // reply (use-note-selection.ts, which offers it). Two states:
   //
-  //  - **No reply open** → open one, anchored here.
+  //  - **No reply open** → the selection's popover offers one, and it opens
+  //    quoting the selection. No row before that, so a selection made to copy
+  //    or to highlight leaves no DRAFT behind.
   //  - **A reply already open, or opening** → re-point it, and its row once
   //    the selection settles. Not a second composer: the reader is refining
-  //    what they are replying *about*, not starting a second reply, and
-  //    opening one per selection adjustment would leave a trail of abandoned
-  //    DRAFT rows behind a single change of mind.
+  //    what they are replying *about*, not starting a second reply.
   //
-  // The anchor lands in state immediately (the decoration is free), but the
-  // DRAFT row waits for the selection to settle — a drag emits a selection
-  // update per pixel, and each one would otherwise be a row, a ydoc, and a
-  // websocket. A timer rather than pointerup, so a keyboard selection
-  // (shift+arrows, which never emits one) settles the same way.
-  const handleBodySelect = (selection: BodySelection) => {
+  // The anchor lands in state immediately (the decoration is free), and the
+  // row waits: a drag emits a selection update per pixel. A timer rather than
+  // pointerup, so a keyboard selection (shift+arrows, which never emits one)
+  // settles the same way.
+  const pointReplyAt = (selection: BodySelection | null) => {
+    if (storeTimerRef.current) clearTimeout(storeTimerRef.current);
     setReplyAnchor(selection);
     replyAnchorRef.current = selection;
-    if (posted) return;
-    if (openTimerRef.current) clearTimeout(openTimerRef.current);
-    openTimerRef.current = setTimeout(replyOpenRef.current ? storeReplyAnchor : openReply, SELECTION_SETTLE_MS);
   };
+  const bodyReply: NoteReply | null = posted
+    ? null
+    : {
+        open: replyDraft !== null || replyPending,
+        current: replyAnchor,
+        start: (selection) => {
+          pointReplyAt(selection);
+          openReply();
+        },
+        repoint: (selection) => {
+          pointReplyAt(selection);
+          storeTimerRef.current = setTimeout(storeReplyAnchor, SELECTION_SETTLE_MS);
+        },
+        restore: (selection) => {
+          pointReplyAt(selection);
+          storeReplyAnchor();
+        },
+      };
 
   const closeReply = () => {
-    if (openTimerRef.current) clearTimeout(openTimerRef.current);
+    if (storeTimerRef.current) clearTimeout(storeTimerRef.current);
     replyOpenRef.current = false;
     replyAnchorRef.current = null;
     storedReplyAnchorRef.current = null;
@@ -646,12 +662,8 @@ export default function AnnotationNode({ annotation, target, quoteLost, depth = 
                       proseJson={annotation.proseJson}
                       staticBody={annotation.body}
                       replyAnchors={replyAnchors}
-                      pending={
-                        replyAnchor && viewerColor
-                          ? { from: replyAnchor.from, to: replyAnchor.to, color: viewerColor }
-                          : null
-                      }
-                      onSelect={handleBodySelect}
+                      viewerColor={viewerColor}
+                      reply={bodyReply}
                       onAnchorClick={jumpToReply}
                       onResolvedAnchorsChange={setResolvedReplyIds}
                     />
@@ -763,6 +775,7 @@ export default function AnnotationNode({ annotation, target, quoteLost, depth = 
           anchorFrom={replyAnchor?.from}
           anchorTo={replyAnchor?.to}
           quotedText={replyAnchor?.quotedText}
+          noAnchor={replyAnchor === null}
           container={target.kind}
           onPosted={() => {
             setPosted(true);

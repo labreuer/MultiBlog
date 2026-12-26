@@ -1,4 +1,4 @@
-import { test, expect, annotationEditor, selectTextInAnnotation, visibleText, QUOTED_TEXT, QUOTE_FROM, QUOTE_TO } from "./fixtures";
+import { test, expect, annotationEditor, replyToTextInAnnotation, visibleText, QUOTED_TEXT, QUOTE_FROM, QUOTE_TO } from "./fixtures";
 import {
   ADMIN_EMAIL,
   backdateAnnotationPosting,
@@ -289,9 +289,9 @@ test.describe("editing a posted annotation", () => {
     await expect(card(page, parentId)).toContainText("zebrafish");
 
     // A reply anchored to a passage of the parent's body (PLAN.md §13p):
-    // selecting inside the body opens it, and the anchor is what §22e's link
+    // selecting inside the body offers it, and the anchor is what §22e's link
     // later hangs off.
-    await selectTextInAnnotation(page, "zebrafish");
+    await replyToTextInAnnotation(page, "zebrafish");
     const composer = annotationEditor(page);
     await expect(composer).toBeVisible({ timeout: 15_000 });
     await composer.click();

@@ -74,7 +74,8 @@
    wrapper), the class and the attribute every highlight span carries — and
    wins whatever order the two stylesheets load in. `clone` repeats the wash
    on each line a wrapped passage takes. Here, not in prose.module.css,
-   because only this surface paints highlights. */
+   because it is only drawn where a reader is: here and in a note
+   (AnnotationBodyReader.module.css). */
 .container .liveBody :global(.doc-highlight[data-highlight-ids]) {
   /* The plugin sets --highlight-paint on each span, a layer per highlight in its color. */
   background-image: var(--highlight-paint, linear-gradient(var(--highlight), var(--highlight)));

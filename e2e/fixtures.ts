@@ -2,7 +2,7 @@
 //
 // Each fixture owns its own throwaway rows and deletes them afterwards, so
 // specs never share state and can run in any order across workers.
-import { test as base, expect, type Page, type Browser, type BrowserContext } from "@playwright/test";
+import { test as base, expect, type Page, type Browser, type BrowserContext, type Route } from "@playwright/test";
 import {
   ADMIN_EMAIL,
   TEST_PASSWORD,
@@ -625,6 +625,47 @@ export async function selectTextInAnnotation(page: Page, needle: string, nth = 0
   // it is still hidden a selection in it is one nobody sees.
   await expect(page.locator('[aria-label="Annotation"]').nth(nth)).toBeVisible();
   await selectTextIn(page, '[aria-label="Annotation"]', needle, nth);
+}
+
+/**
+ * Holds every server action `page` sends to `path` until released, in the
+ * order sent, so a test can count them and let them answer one at a time.
+ */
+export async function holdServerActions(page: Page, path: string) {
+  const held: Array<() => void> = [];
+  const forwarded: Array<Promise<void>> = [];
+  const matches = (url: URL) => url.pathname === path;
+  const handler = (route: Route) => {
+    const request = route.request();
+    if (request.method() !== "POST" || !request.headers()["next-action"]) return route.fallback();
+    const sent = new Promise<void>((resolve) => held.push(resolve)).then(() => route.continue());
+    forwarded.push(sent);
+    return sent;
+  };
+  await page.route(matches, handler);
+  return {
+    sent: () => forwarded.length,
+    releaseNext: () => held.shift()?.(),
+    async releaseAllAndStop() {
+      while (held.length > 0) held.shift()!();
+      // Unrouting while a handler is still forwarding hands its request on
+      // without it, and the handler's own continue() then throws.
+      await Promise.all(forwarded);
+      await page.unroute(matches, handler);
+    },
+  };
+}
+
+/** What a selection in a note's body offers: a reply, or a highlight (NoteSelectionPopover). */
+export function noteSelectionPopup(page: Page) {
+  return page.getByTestId("note-selection-popup");
+}
+
+/** Selects a passage of a note and presses Reply in the popover that opens over it. */
+export async function replyToTextInAnnotation(page: Page, needle: string, nth = 0): Promise<void> {
+  await selectTextInAnnotation(page, needle, nth);
+  // In the popover: the card has a Reply button of its own.
+  await noteSelectionPopup(page).getByRole("button", { name: "Reply" }).click();
 }
 
 /**

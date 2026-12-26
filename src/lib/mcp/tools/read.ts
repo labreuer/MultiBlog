@@ -47,7 +47,7 @@ async function containerExtras(
   }
   if (include.includes("links")) out.links = await linksInto(ctx, container, args);
   if (include.includes("highlights")) {
-    if (container.kind !== "doc") throw invalid("Highlights are on docs; a PDF has none.");
+    if (container.kind !== "doc") throw invalid("Highlights are on docs and the notes on them; a PDF has none.");
     out.highlights = await highlightsIn(ctx, container);
   }
   return out;
@@ -144,7 +144,7 @@ export const readTool = defineTool({
   scope: "READ",
   // The bound whole:true lifts a read to is the token's client's (§21).
   description: (_who, client) =>
-    `Read or open anything in MultiBlog by its URL — a doc, a PDF page or passage, a file, an annotation thread, a link, a post and its comments, a tag, an author — or an annotation by its id. Cite what you use by its URL. Dates are UTC, to the day or the minute, so an evening's edit can show as the next day. A doc comes whole up to 40,000 characters; a longer one answers with its outline (headings, block numbers, section sizes), and you then read the sections you need, by heading or a run of blocks${wholeClause(client)}. Each read carries \`version\`: send it back with a quote you anchor, or, on a doc you can edit, ask what changed \`since\` it. format:"text" gives text a quote can be copied from exactly. around:<quote> answers whether and where a quote really is, with the passage around it. include adds a doc's or PDF's annotation threads (filtered under threads, e.g. awaiting:true for the notes waiting on you) or the links into it, a doc's highlights (the person's own marks, by id for ${listedName("unhighlight")}), or a post's comments. Reads in one turn run in parallel, so ask for several at once.`,
+    `Read or open anything in MultiBlog by its URL — a doc, a PDF page or passage, a file, an annotation thread, a link, a post and its comments, a tag, an author — or an annotation by its id. Cite what you use by its URL. Dates are UTC, to the day or the minute, so an evening's edit can show as the next day. A doc comes whole up to 40,000 characters; a longer one answers with its outline (headings, block numbers, section sizes), and you then read the sections you need, by heading or a run of blocks${wholeClause(client)}. Each read carries \`version\`: send it back with a quote you anchor, or, on a doc you can edit, ask what changed \`since\` it. format:"text" gives text a quote can be copied from exactly. around:<quote> answers whether and where a quote really is, with the passage around it. include adds a doc's or PDF's annotation threads (filtered under threads, e.g. awaiting:true for the notes waiting on you) or the links into it, a doc's highlights and its notes' (the person's own marks, by id for ${listedName("unhighlight")}), or a post's comments. Reads in one turn run in parallel, so ask for several at once.`,
   input: readInput,
   output: z.looseObject({ kind: z.string().optional() }),
   readOnly: true,

@@ -25,6 +25,10 @@ type Props = {
   anchorFrom?: number;
   anchorTo?: number;
   quotedText?: string;
+  // True from a parent that knows the reply quotes nothing, as opposed to one
+  // that doesn't know (a draft reopened after a reload), for which posting
+  // keeps the passage stored on the row.
+  noAnchor?: boolean;
   // PLAN.md §13o — which anchoring mechanism this composer's surface uses.
   // Defaults to "columns" (either reading view); only the doc editor's own
   // popover passes "mark", because only it already holds a writable
@@ -121,6 +125,7 @@ export default function LiveAnnotationComposer({
   anchorFrom,
   anchorTo,
   quotedText,
+  noAnchor = false,
   anchorMode = "columns",
   atVersion = null,
   ydocUpdateId,
@@ -192,6 +197,7 @@ export default function LiveAnnotationComposer({
             anchorFrom: finalAnchorFrom,
             anchorTo: finalAnchorTo,
             quotedText,
+            noAnchor,
             raise: visibility === "raise",
             ydocUpdateId: ydocUpdateId ?? undefined,
             pdfTarget,

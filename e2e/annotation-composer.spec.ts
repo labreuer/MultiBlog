@@ -1,8 +1,10 @@
-import type { Page, Route } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import {
   test,
   expect,
   annotationEditor,
+  holdServerActions,
+  replyToTextInAnnotation,
   selectTextInAnnotation,
   selectTextInBody,
   QUOTED_TEXT,
@@ -27,41 +29,11 @@ import { ADMIN_EMAIL, createTestAnnotation, getAnnotationStates, getReplyAnchorF
 // second settle timer, if anything started one, has fired.
 const PAST_SELECTION_SETTLE_MS = 1_000;
 
-/**
- * Holds every server action `page` sends to `path` until released, in the
- * order sent, so a test can count them and let them answer one at a time.
- */
-async function holdServerActions(page: Page, path: string) {
-  const held: Array<() => void> = [];
-  const forwarded: Array<Promise<void>> = [];
-  const matches = (url: URL) => url.pathname === path;
-  const handler = (route: Route) => {
-    const request = route.request();
-    if (request.method() !== "POST" || !request.headers()["next-action"]) return route.fallback();
-    const sent = new Promise<void>((resolve) => held.push(resolve)).then(() => route.continue());
-    forwarded.push(sent);
-    return sent;
-  };
-  await page.route(matches, handler);
-  return {
-    sent: () => forwarded.length,
-    releaseNext: () => held.shift()?.(),
-    async releaseAllAndStop() {
-      while (held.length > 0) held.shift()!();
-      // Unrouting while a handler is still forwarding hands its request on
-      // without it, and the handler's own continue() then throws.
-      await Promise.all(forwarded);
-      await page.unroute(matches, handler);
-    },
-  };
-}
-
 test.describe("an annotation composer posts the draft it is typing into", () => {
-  // PLAN.md §13p — selecting inside a posted body opens a reply, once the
-  // selection has settled. The window that matters is after the settle timer
-  // has fired and before createDraftAnnotation answers: a selection that
-  // changes then (a drag held still past the settle time, then carried on) is
-  // a refinement of what the reply quotes, not a second reply. On a 1-vCPU
+  // PLAN.md §13p — selecting inside a posted body offers a reply that quotes
+  // the selection. The window that matters is after Reply is pressed and
+  // before createDraftAnnotation answers: a selection made then is a refinement
+  // of what the reply quotes, not a second reply. On a 1-vCPU
   // box that window is ~400ms; here the action is held open so the second
   // selection lands inside it every time.
   test("a selection that moves while its reply is opening re-points that reply rather than opening another", async ({
@@ -81,8 +53,8 @@ test.describe("an annotation composer posts the draft it is typing into", () => 
     );
 
     const actions = await holdServerActions(page, `/doc/${sharedDoc.slug}`);
-    await selectTextInAnnotation(page, "zebrafish");
-    // The settle timer has fired and the draft is on its way.
+    await replyToTextInAnnotation(page, "zebrafish");
+    // The draft is on its way.
     await expect.poll(() => actions.sent()).toBe(1);
     await selectTextInAnnotation(page, "narwhal");
     // A fixed wait, because what it gives a chance to happen is a request
@@ -214,7 +186,7 @@ test.describe("a draft keeps its passage through a reload", () => {
 
     // Opened on one word, then re-pointed at another once the composer is up:
     // the row has to follow the second, or a reload brings back the first.
-    await selectTextInAnnotation(page, "zebrafish");
+    await replyToTextInAnnotation(page, "zebrafish");
     const composer = annotationEditor(page);
     await expect(composer).toBeVisible({ timeout: 15_000 });
     await selectTextInAnnotation(page, "narwhal");
