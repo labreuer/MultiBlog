@@ -302,7 +302,7 @@ travels, buys nothing over an HTTPS bearer token here and is not adopted.
     or at an earlier one that resolves to the same range now, is answered with that
     highlight and `existing: true` rather than written again
     ([HIGHLIGHTS.md](HIGHLIGHTS.md), "Writing one"); a day-long refusal would stop a
-    passage marked Done being marked again.
+    passage removed being highlighted again.
   - **Each covered write is a row in `api_write`**, under its token and a key (the schema
     below).
   - **The key is a hash of the operation and its canonical arguments**, unique under the

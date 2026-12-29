@@ -26,7 +26,7 @@ function cardsOf(noteId: string | null, notes: ReadonlyMap<string, HighlightNote
  * docs/HIGHLIGHTS.md — the byline's list of the viewer's highlights on this
  * doc: each by its quote, in the order they sit in the text, then those in the
  * notes on it, each naming whose note, thread by thread; and then any whose passage is gone, which nothing else on the page can show. A quote
- * jumps to its passage and opens its popover; Done removes it; the head
+ * jumps to its passage and opens its popover; Remove removes it; the head
  * hides them all from the text, or clears them. Renders nothing with none.
  * A <details>, as the Actions menu beside it is.
  */
@@ -111,11 +111,11 @@ export default function HighlightsMenu() {
       </div>
       <button
         type="button"
-        className={styles.doneButton}
+        className={styles.itemRemove}
         disabled={pending}
         onClick={() => run(() => ctx.remove(h.id), "That highlight couldn't be removed; try again.")}
       >
-        Done
+        Remove
       </button>
     </li>
   );
@@ -133,14 +133,14 @@ export default function HighlightsMenu() {
             </label>
             {confirmingClear ? (
               <span className={styles.clearConfirm}>
-                Remove all {highlights.length}?{" "}
+                Clear all {highlights.length}?{" "}
                 <button
                   type="button"
                   className={styles.linkButton}
                   disabled={pending}
                   onClick={() => run(() => ctx.clear(), "The highlights couldn't be cleared; try again.")}
                 >
-                  Remove
+                  Clear
                 </button>{" "}
                 <button type="button" className={styles.linkButton} onClick={() => setConfirmingClear(false)}>
                   Keep

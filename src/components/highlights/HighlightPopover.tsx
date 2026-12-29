@@ -11,7 +11,7 @@ import composerStyles from "@/components/annotation/AnnotationComposer.module.cs
 import styles from "./Highlights.module.css";
 
 // docs/HIGHLIGHTS.md — what a click on a highlight opens: its note, who made
-// it when that wasn't the viewer, and Done. Placed by floating-ui against the
+// it when that wasn't the viewer, and Remove. Placed by floating-ui against the
 // highlight's first span, found by id on every measure rather than held: the
 // live tap replaces the article's DOM on each remote update, so a held element
 // would be a detached one a keystroke later. Rendered into <body>, since a
@@ -118,7 +118,7 @@ export default function HighlightPopover({ containerRef }: { containerRef: RefOb
     });
   }
 
-  function done() {
+  function remove() {
     if (!ctx || !highlight) return;
     setError(null);
     startTransition(async () => {
@@ -198,9 +198,6 @@ export default function HighlightPopover({ containerRef }: { containerRef: RefOb
           </>
         ) : (
           <>
-            <button type="button" onClick={done} disabled={pending} className={composerStyles.submit}>
-              Done
-            </button>
             <button
               type="button"
               onClick={() => {
@@ -208,13 +205,20 @@ export default function HighlightPopover({ containerRef }: { containerRef: RefOb
                 setEditing(true);
               }}
               disabled={pending}
-              className={composerStyles.moveToBottom}
+              className={composerStyles.submit}
             >
               {highlight.note ? "Edit note" : "Add note"}
             </button>
-            <button type="button" onClick={() => ctx.setOpenId(null)} className={composerStyles.cancel}>
-              Close
-            </button>
+            {/* The house order: what this does on the left, and on the right
+                what removes or dismisses it, together. */}
+            <span className={styles.popoverEnd}>
+              <button type="button" onClick={remove} disabled={pending} className={styles.removeButton}>
+                Remove
+              </button>
+              <button type="button" onClick={() => ctx.setOpenId(null)} className={composerStyles.cancel}>
+                Close
+              </button>
+            </span>
           </>
         )}
       </div>

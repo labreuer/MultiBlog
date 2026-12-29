@@ -2,7 +2,7 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 
 // docs/HIGHLIGHTS.md — a click on one of the viewer's highlights opens its
-// popover (the note, Done). Listed *after* AnnotationClick, and ProseMirror
+// popover (the note, Remove). Listed *after* AnnotationClick, and ProseMirror
 // asks each plugin's handleClick in order until one answers true, so a span
 // that is an annotation as well jumps to the annotation's card: the highlight
 // is still reachable from the byline's list. Kept out of AnnotationClick's

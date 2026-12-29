@@ -70,7 +70,7 @@ export type HighlightScope = { docId: string } | { noteId: string };
 /**
  * A scope as a `where` on the anchor. `listed` leaves out a deleted note's
  * highlights, which no reader is shown. A removal takes them too, so one
- * marked Done as its note was deleted doesn't come back if the note does.
+ * removed as its note was deleted doesn't come back if the note does.
  */
 export function highlightScopeWhere(scope: HighlightScope, which: "listed" | "all"): Prisma.HighlightAnchorWhereInput {
   if ("noteId" in scope) return { targetAnnotationId: scope.noteId };
@@ -107,7 +107,7 @@ export type ExistingHighlightAnchor = { from: number; to: number; quotedText: st
  * the same doc or note, offsets and version stamp return that highlight's id with
  * `existing` set, and its note left as it is; its color too, unless the item
  * asks to `recolorExisting` (MCP, given a color). So a retry, or a second
- * click on Highlight, makes no duplicate, and a passage marked Done can be marked
+ * click on Highlight, makes no duplicate, and a passage removed can be highlighted
  * again at once. An item may also say what counts as its passage at another
  * version (`samePassage`, MCP's: one measured at an earlier stamp that resolves
  * to this range now), so a retry after the doc has changed is answered too.
@@ -218,7 +218,7 @@ export async function createHighlights(
 }
 
 /**
- * Removes the owner's highlights among `ids` (hard delete: Done is the end of
+ * Removes the owner's highlights among `ids` (hard delete: removing is the end of
  * one), and only those in `scope`. Answers whose they were
  * and how many went. An id that isn't the owner's is passed over as one that
  * doesn't exist, so nothing here says whose it is.

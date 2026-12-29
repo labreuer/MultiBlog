@@ -225,7 +225,7 @@
   font-size: 0.8rem;
 }
 
-.doneButton {
+.itemRemove {
   flex: none;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -237,11 +237,38 @@
   cursor: pointer;
 }
 
-.doneButton:hover {
+.itemRemove:hover {
   background: var(--surface-hover);
 }
 
 .error {
   padding: 6px 12px 0;
   color: var(--error);
+}
+
+/* The popover's Remove and Close, at the right of its button row as a pair:
+   the row's own rule pushes Close alone there (Cancel's auto margin), which
+   would leave Remove beside the note's button. Inside this box that margin
+   has no room to take. */
+.popoverEnd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* A delete reads as a link beside the filled Close, as a card's Delete does. */
+.removeButton {
+  font: inherit;
+  font-size: 0.85rem;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  padding: 3px 6px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.removeButton:disabled {
+  cursor: default;
 }

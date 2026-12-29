@@ -142,7 +142,7 @@ export async function addNoteHighlight(
 }
 
 /**
- * Done, or Clear all: removes the viewer's highlights among `ids` in this
+ * Remove, or Clear all: removes the viewer's highlights among `ids` in this
  * doc and the notes on it. The ids are the list the viewer was shown, never "every one in the
  * doc", so a highlight made since the page loaded stays.
  */

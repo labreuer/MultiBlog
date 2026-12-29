@@ -55,7 +55,7 @@ async function highlightInNote(page: Page, needle: string, nth = 0) {
 }
 
 test.describe("highlights in a note", () => {
-  test("a selection offers one, which is painted, survives a reload, and is Done for good", async ({ page, sharedDoc }) => {
+  test("a selection offers one, which is painted, survives a reload, and is removed for good", async ({ page, sharedDoc }) => {
     const { id } = await note(sharedDoc.id);
     await page.goto(`/doc/${sharedDoc.slug}`);
     await selectTextInAnnotation(page, "zebrafish");
@@ -87,7 +87,7 @@ test.describe("highlights in a note", () => {
 
     await washIn(page, id).click();
     await expect(popover(page)).toContainText("Highlighted for you alone.");
-    await popover(page).getByRole("button", { name: "Done" }).click();
+    await popover(page).getByRole("button", { name: "Remove" }).click();
     await expect(washIn(page, id)).toHaveCount(0);
     await expect(menu(page)).toHaveCount(0);
     await expect.poll(() => getTestHighlights(sharedDoc.id)).toEqual([]);
@@ -360,7 +360,7 @@ test.describe("highlights in a note", () => {
 
     await menu(page).click();
     await page.getByRole("button", { name: "Clear all" }).click();
-    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByRole("button", { name: "Clear", exact: true }).click();
     await expect(page.locator("[data-highlight-ids]")).toHaveCount(0);
     expect(await getTestHighlights(sharedDoc.id)).toEqual([]);
   });

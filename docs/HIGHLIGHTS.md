@@ -2,7 +2,7 @@
 
 A **highlight** is a passage of a doc, or of a note on one, that one person has marked, for
 themselves alone: the parts of a design doc they still have to answer, say. They make one from a selection in the
-reading view, or ask Claude to make them, and mark each **Done** when it is dealt with. Nobody
+reading view, or ask Claude to make them, and **Remove** each when it is dealt with. Nobody
 else sees one, and nothing is written into the doc.
 
 Highlights are on docs, which includes wiki pages: both render through `DocReadingView`
@@ -19,7 +19,7 @@ root or a reply (below, "In a note"). PDFs, the notes on them and the doc editor
   to answer", said to Claude, lands on the account that will answer. A bot's person is its
   `works_for_user_id` (`highlightOwnerOf`, `src/lib/highlight-write.ts`). The reading view
   says "by Claude" beside one a bot made.
-- **Done deletes.** A highlight is hard-deleted when it is done, and nothing keeps a
+- **Remove deletes.** A highlight is hard-deleted when it is removed, and nothing keeps a
   history of highlights. One layer, and no sets: a highlight has an optional note saying
   why it is there, and nothing else to group it by.
 - **Nothing goes in the ydoc.** The anchor is COLLAB.md §2b's offsets against a version
@@ -50,7 +50,7 @@ Migration `20261210183058_highlights`, two tables:
 
 **A highlight goes with its anchor.** The target FKs cascade to `highlight_anchor` alone, so
 deleting a doc (or a post, file, annotation or comment) would leave its `highlight` row with
-no passage, shown nowhere and never Done. The trigger `highlight_anchor_delete_highlight`
+no passage, shown nowhere and never removed. The trigger `highlight_anchor_delete_highlight`
 deletes the parent after its anchor, whatever deleted it: a cascade, a script or raw SQL.
 
 `scripts/integrity/check-annotation-anchors.ts` verifies every `highlight_anchor` row as it
@@ -83,7 +83,7 @@ invariant), with two front doors: the reading view's server actions
 - **A passage already highlighted is answered, not repeated.** `createHighlights` matches
   the owner, doc or note, offsets and version stamp, and answers the highlight already there (MCP
   marks it `existing: true`) with its note left as it was. So a retry or a second click on
-  Highlight makes no duplicate, and a passage marked Done can be marked again at once, which
+  Highlight makes no duplicate, and a passage removed can be highlighted again at once, which
   is why `highlight` takes no day-long `onceWithin` (MCP.md §4). From the reading view the
   match is exact: the same words measured at another version are a second highlight. MCP
   also counts one of the owner's with the same words at another stamp whose anchor resolves
@@ -96,7 +96,7 @@ invariant), with two front doors: the reading view's server actions
 - **Every other write is scoped to the owner by its `where`**: `removeHighlights`,
   `clearHighlights`, `setHighlightNote`. An id that isn't the owner's is passed over as
   one that doesn't exist.
-- **The reading view removes by id, never "all in the doc".** Done sends one id, and Clear
+- **The reading view removes by id, never "all in the doc".** Remove sends one id, and Clear
   all sends the list it showed, so a highlight Claude made since the page loaded, which the
   person never saw, is not deleted with the rest. `clearHighlights` is MCP's `all`
   alone, which the person asks for in words.
@@ -149,15 +149,16 @@ whose highlights these are, so nothing in it checks again (`TagChips`' stance). 
   a double-click, whose first click opened it, or a drag begun on a highlight never leaves
   it standing beside the selection popover. An event rather than a callback option, because the reading
   editor is built once, and a callback would have to reach the surface's current state through
-  a ref. The popover shows the note (Add note / Edit note), who made it when that wasn't the
-  viewer, and **Done**. floating-ui places it against the highlight's first span, found by id
+  a ref. The popover shows the note, who made it when that wasn't the viewer, and its
+  buttons in the house order: **Add note** (or **Edit note**) on the left, and **Remove**
+  and **Close** together at the right. floating-ui places it against the highlight's first span, found by id
   on every measure rather than held, since the live tap replaces the article's DOM on each
   remote update.
 - **The byline's menu**, `HighlightsMenu` ("Highlights (n)", only when there are any), lists
   each by its quote, in the order they sit in the text, then the notes' ("In a note"), then
   those whose passage is gone ("Passage not found"), which nothing else on the page can
   show. A quote scrolls to its
-  passage and opens its popover. Each item has its own Done. The head has **Show in text**,
+  passage and opens its popover. Each item has its own Remove. The head has **Show in text**,
   which hides the wash and stands the click down through `data-highlights-hidden` on the body
   (a per-visit choice, in no storage), and **Clear all**, with a confirmation in the panel
   rather than a browser dialog.
@@ -268,7 +269,7 @@ highlight is cheap to make again, and it is the person's own.
   by the anno-layer as a variant of its own.
 - **Notes on PDFs.** The note half is there; what's missing is a provider on the PDF's page
   and a list to reach them from. `assertMayHighlightNote` refuses them until then, since a
-  highlight nobody can see or mark Done is worse than none.
+  highlight nobody can see or remove is worse than none.
 - **The doc editor.** `CollabEditorBody` runs the same highlight plugin, so painting there
   is a matter of handing it the list; what's missing is the editor's own popover and menu.
 - **Live delivery.** A highlight Claude makes while the doc is open appears on the next

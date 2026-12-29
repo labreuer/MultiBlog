@@ -25,7 +25,7 @@ import { clip, LISTED_QUOTE_CHARS } from "./shape";
 // a quote in a doc at the version read, or in a note's body as it is now. Every passage is captured before
 // anything is written, and one that isn't there refuses the call, naming it.
 // What is written is the person's: a bot's highlights are its person's
-// (`highlightOwnerOf`), for them to see on the doc and mark Done. A passage
+// (`highlightOwnerOf`), for them to see on the doc and remove. A passage
 // already highlighted is answered with `existing: true` rather than written
 // again (`createHighlights`), at the version named or, when the doc has changed
 // since, one measured earlier that resolves to the same range now (what a read
