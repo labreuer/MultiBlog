@@ -15,7 +15,7 @@ import { ApiError, forbidden, invalid, notFound } from "@/lib/api/errors";
 import { hasQuote } from "@/lib/quote-resolve";
 import type { McpContext, ToolResult } from "./tool";
 import { parse, readableContainer } from "./resolve";
-import { anchorInDoc, type QuoteInput } from "./annotation-writes";
+import { anchorInDoc, DocAnchorStates, type QuoteInput } from "./annotation-writes";
 import { anchorPdfQuote } from "./pdf-anchoring";
 
 // docs/MCP.md §10 — create_link, extend_link and edit_link, over
@@ -27,8 +27,19 @@ import { anchorPdfQuote } from "./pdf-anchoring";
 
 export type PartInput = QuoteInput & { on: string };
 
+/**
+ * What capturing a call's parts shares: the PDF claims to check under the
+ * write, and the docs rebuilt so far, once per doc and version however many
+ * parts quote them.
+ */
+type Capture = { claims: CaptureClaim[]; states: DocAnchorStates };
+
+function newCapture(): Capture {
+  return { claims: [], states: new DocAnchorStates() };
+}
+
 /** One part, captured: its target read-checked and its quote found, or the refusal that names where. */
-async function capturePart(ctx: McpContext, part: PartInput, where: Record<string, number>, claims: CaptureClaim[]): Promise<LinkPartRow> {
+async function capturePart(ctx: McpContext, part: PartInput, where: Record<string, number>, { claims, states }: Capture): Promise<LinkPartRow> {
   try {
     if (!hasQuote(part)) throw invalid("A link part names its passage: a quote, or start and end.");
     const container = await readableContainer(ctx.actor, part.on);
@@ -36,7 +47,7 @@ async function capturePart(ctx: McpContext, part: PartInput, where: Record<strin
     if (!(await canUserLinkTarget(ctx.actor, target))) throw forbidden("You can't link into that.");
     if (container.kind === "doc") {
       if (part.sheet !== undefined || part.page !== undefined) throw invalid("sheet and page narrow a quote on a PDF.");
-      const at = await anchorInDoc(container.doc.id, part);
+      const at = await anchorInDoc(container.doc.id, part, states);
       return docRangePartRow(container.doc.id, at, at.stamp);
     }
     // A part whose quote doesn't verify against the stored page text is
@@ -75,15 +86,15 @@ async function partCount(linkId: string): Promise<number> {
 
 export async function createLinksFor(ctx: McpContext, links: { name?: string; parts: PartInput[] }[]): Promise<ToolResult> {
   const captured: { name: string | null; parts: LinkPartRow[] }[] = [];
-  const claims: CaptureClaim[] = [];
+  const capture = newCapture();
   for (const [i, link] of links.entries()) {
     const parts: LinkPartRow[] = [];
     for (const [j, part] of link.parts.entries()) {
-      parts.push(await capturePart(ctx, part, links.length > 1 ? { link: i + 1, part: j + 1 } : { part: j + 1 }, claims));
+      parts.push(await capturePart(ctx, part, links.length > 1 ? { link: i + 1, part: j + 1 } : { part: j + 1 }, capture));
     }
     captured.push({ name: link.name ?? null, parts });
   }
-  const ids = await mintLinks(ctx.actor, captured, claims).catch(refusedAsConflict);
+  const ids = await mintLinks(ctx.actor, captured, capture.claims).catch(refusedAsConflict);
   return {
     links: ids.map((id, i) => ({
       url: `/link/${id}`,
@@ -96,9 +107,9 @@ export async function createLinksFor(ctx: McpContext, links: { name?: string; pa
 export async function addLinkPartsFor(ctx: McpContext, input: { link: string; parts: PartInput[] }): Promise<ToolResult> {
   const linkId = linkIdOf(input.link);
   const parts: LinkPartRow[] = [];
-  const claims: CaptureClaim[] = [];
-  for (const [j, part] of input.parts.entries()) parts.push(await capturePart(ctx, part, { part: j + 1 }, claims));
-  await addLinkParts(ctx.actor, linkId, parts, claims).catch(refusedAsConflict);
+  const capture = newCapture();
+  for (const [j, part] of input.parts.entries()) parts.push(await capturePart(ctx, part, { part: j + 1 }, capture));
+  await addLinkParts(ctx.actor, linkId, parts, capture.claims).catch(refusedAsConflict);
   return { url: `/link/${linkId}`, parts: await partCount(linkId) };
 }
 
