@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { canUserLinkTarget } from "@/lib/anchored-link-write";
@@ -172,6 +173,9 @@ export async function createHighlights(
     const ids: string[] = [];
     const existing: boolean[] = [];
     const colors: (string | null)[] = [];
+    const madeAt = Date.now();
+    const fresh: Prisma.HighlightCreateManyInput[] = [];
+    const freshAnchors: Prisma.HighlightAnchorCreateManyInput[] = [];
     for (const item of items) {
       const a = item.anchor;
       const color = item.color ?? null;
@@ -194,23 +198,31 @@ export async function createHighlights(
         colors.push(same.color);
         continue;
       }
-      const row = await tx.highlight.create({
-        data: { ownerId, createdById: actor.userId, note: item.note, color, anchor: { create: a } },
-        select: { id: true },
-      });
-      ids.push(row.id);
+      // Its id made here, as a comment's quote anchor's is, so every new
+      // highlight and its anchor go in as two inserts, however many there are.
+      // A random id says nothing of order, so each takes its own millisecond:
+      // the lists order by when one was made, then by id, and a call's
+      // passages are listed in the order it gave them.
+      const id = randomUUID();
+      fresh.push({ id, ownerId, createdById: actor.userId, note: item.note, color, createdAt: new Date(madeAt + fresh.length) });
+      freshAnchors.push({ ...a, highlightId: id });
+      ids.push(id);
       existing.push(false);
       colors.push(color);
       // So a second item for the same passage in this call is answered by this one.
       if (matchable(a)) {
         candidates.push({
-          id: row.id,
+          id,
           color,
           target: targetOf(a)!,
           stamp: BigInt(a.ydocUpdateId!),
           existing: { from: a.anchorFrom!, to: a.anchorTo!, quotedText: a.quotedText ?? "", selector: parseSelector("DOC_RANGE", a.selector ?? null) },
         });
       }
+    }
+    if (fresh.length > 0) {
+      await tx.highlight.createMany({ data: fresh });
+      await tx.highlightAnchor.createMany({ data: freshAnchors });
     }
     return { ids, existing, colors };
   });

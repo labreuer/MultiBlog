@@ -91,8 +91,10 @@ invariant), with two front doors: the reading view's server actions
   was measured in, the doc at its stamp or the note's body: where a read places it. Its
   `version` is optional, so without this a retry after the doc changed would be measured at
   a newer tail and double every passage. The candidates are one query of the owner's anchors
-  with the items' words, and the check and the insert sit under an advisory lock per owner
-  and doc or note, so two concurrent calls can't both miss.
+  with the items' words, and the new highlights and their anchors two inserts, with ids made
+  in `createHighlights` and a millisecond each so the lists keep the call's order. The check
+  and the insert sit under an advisory lock per owner and doc or note, so two concurrent
+  calls can't both miss.
 - **Every other write is scoped to the owner by its `where`**: `removeHighlights`,
   `clearHighlights`, `setHighlightNote`. An id that isn't the owner's is passed over as
   one that doesn't exist.
