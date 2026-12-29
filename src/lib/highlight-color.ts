@@ -4,8 +4,8 @@
 //
 // Stored in `highlight.color` as one of three forms, which
 // `highlight_color_check` holds any other writer to:
-//   - **null: the yellow**, the color every highlight had before there was a
-//     choice, and the one a highlight Claude makes still has;
+//   - **null: the yellow**, the default, which a highlight made without a
+//     color has (from MCP, or from a tab that hasn't picked one);
 //   - **a preset's name**, painted by its token in globals.css, which has a
 //     light and a dark value;
 //   - **`#rrggbb`** from the picker, lower case, washed to the presets'
