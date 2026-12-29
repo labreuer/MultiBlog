@@ -31,8 +31,11 @@ type HighlightsValue = {
   /** Whether highlights are drawn in the text; the reader's, for this visit. */
   shown: boolean;
   setShown: (shown: boolean) => void;
-  /** Where a body's highlights sit in it (each one's `from`): the doc's for null, or a note's. */
-  reportPositions: (noteId: string | null, positions: ReadonlyMap<string, number>) => void;
+  /**
+   * Where a body's highlights sit in it: the doc's for null, or a note's. Every
+   * highlight the body was given, by its `from`, or null when its passage isn't there.
+   */
+  reportPositions: (noteId: string | null, positions: ReadonlyMap<string, number | null>) => void;
   /** The highlight whose popover is open, or null. */
   openId: string | null;
   setOpenId: (id: string | null) => void;
@@ -65,10 +68,12 @@ const HighlightsContext = createContext<HighlightsValue | null>(null);
  * every note reports as it mounts, and in the value above each report would
  * re-render every other note.
  *
- * A highlight missing from its body's report has lost its passage. A body that
- * hasn't reported (its card is collapsed) says nothing about its highlights.
+ * A highlight its body's report places at null has lost its passage. One the
+ * report leaves out wasn't given to that body when it reported (one made while
+ * the doc is scrubbed), and a body that hasn't reported (its card is
+ * collapsed) says nothing about its highlights: both are not yet placed.
  */
-type PositionsByBody = ReadonlyMap<string, ReadonlyMap<string, number>>;
+type PositionsByBody = ReadonlyMap<string, ReadonlyMap<string, number | null>>;
 const NO_POSITIONS: PositionsByBody = new Map();
 const PositionsContext = createContext<PositionsByBody>(NO_POSITIONS);
 
@@ -78,7 +83,8 @@ export function useHighlightPlace(): (highlight: HighlightView) => number | "los
   return useCallback(
     (highlight) => {
       const body = positions.get(highlight.noteId ?? "");
-      return body ? (body.get(highlight.id) ?? "lost") : null;
+      if (!body?.has(highlight.id)) return null;
+      return body.get(highlight.id) ?? "lost";
     },
     [positions],
   );
@@ -122,9 +128,9 @@ export function useHighlights(): HighlightsValue | null {
   return useContext(HighlightsContext);
 }
 
-function samePositions(a: ReadonlyMap<string, number> | undefined, b: ReadonlyMap<string, number>): boolean {
+function samePositions(a: ReadonlyMap<string, number | null> | undefined, b: ReadonlyMap<string, number | null>): boolean {
   if (!a || a.size !== b.size) return false;
-  for (const [id, pos] of b) if (a.get(id) !== pos) return false;
+  for (const [id, pos] of b) if (!a.has(id) || a.get(id) !== pos) return false;
   return true;
 }
 
@@ -153,7 +159,7 @@ export function HighlightsProvider({
 
   // Reported on every content push; a new map only when something moved, so
   // a remote keystroke elsewhere in the doc re-renders nothing here.
-  const reportPositions = useCallback((noteId: string | null, next: ReadonlyMap<string, number>) => {
+  const reportPositions = useCallback((noteId: string | null, next: ReadonlyMap<string, number | null>) => {
     const body = noteId ?? "";
     setPositions((current) => (samePositions(current.get(body), next) ? current : new Map(current).set(body, next)));
   }, []);

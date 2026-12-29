@@ -131,6 +131,19 @@ export function getHighlightRanges(state: EditorState): Map<string, AnchorRange>
 }
 
 /**
+ * Every highlight this editor was given, by id: where it starts now, or null
+ * when its passage isn't in this body. One it wasn't given is absent, which
+ * says nothing about it (docs/HIGHLIGHTS.md, "Positions").
+ */
+export function getHighlightPlaces(state: EditorState): Map<string, number | null> {
+  const places = new Map<string, number | null>();
+  for (const anchor of annotationHighlightKey.getState(state)?.anchors ?? []) {
+    if (anchor.kind === "highlight") places.set(anchor.id, anchor.resolved?.from ?? null);
+  }
+  return places;
+}
+
+/**
  * The viewer's highlights in the shape this plugin tracks (docs/HIGHLIGHTS.md).
  * Structural for the reason `anchoredLinkAnchorInputs` is: `HighlightView`
  * (highlight-data.ts) satisfies it without this browser-safe file importing a

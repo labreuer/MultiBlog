@@ -6,6 +6,7 @@ import { forbidden, invalid, notFound } from "@/lib/api/errors";
 import { HIGHLIGHT_NOTE_MAX_LENGTH, normalizeHighlightNote } from "@/lib/highlight-note";
 import { parseHighlightColor } from "@/lib/highlight-color";
 import type { Actor } from "@/lib/actor";
+import { parseSelector, type AnchorSelector } from "@/lib/anchors";
 
 // docs/HIGHLIGHTS.md — the writes on highlights that take an explicit actor,
 // so the reading view's actions (src/app/actions/highlights.ts) and the MCP
@@ -93,6 +94,9 @@ export function highlightNoteOf(raw: string | null | undefined): string | null {
 /** Advisory-lock space for "one owner's highlights in one doc or note" (`createHighlights`). */
 const HIGHLIGHT_LOCK_SPACE = 0x686c6974;
 
+/** An anchor of the owner's already on a target, for `createHighlights`' items to be matched against. */
+export type ExistingHighlightAnchor = { from: number; to: number; quotedText: string; selector: AnchorSelector | null };
+
 /**
  * Highlights, each with its anchor, in one transaction, for the actor's
  * owner. Callers have run the gate and captured every anchor first, so one
@@ -104,9 +108,12 @@ const HIGHLIGHT_LOCK_SPACE = 0x686c6974;
  * `existing` set, and its note left as it is; its color too, unless the item
  * asks to `recolorExisting` (MCP, given a color). So a retry, or a second
  * click on Highlight, makes no duplicate, and a passage marked Done can be marked
- * again at once. The match is exact: the same words measured at another
- * version are a new highlight. Per owner and target the check and the insert sit
- * under one advisory lock, so two concurrent calls can't both miss.
+ * again at once. An item may also say what counts as its passage at another
+ * version (`samePassage`, MCP's: one measured at an earlier stamp that resolves
+ * to this range now), so a retry after the doc has changed is answered too.
+ * Without it the match is exact: the same words measured at another version are
+ * a new highlight. Per owner and target the check and the insert sit under one
+ * advisory lock, so two concurrent calls can't both miss.
  */
 export async function createHighlights(
   actor: Actor,
@@ -116,44 +123,75 @@ export async function createHighlights(
     color?: string | null;
     /** Set the color on a passage already highlighted too: MCP's, when a color is given. */
     recolorExisting?: boolean;
+    /** Whether an anchor of the owner's with the same words, at another stamp, is this passage. */
+    samePassage?: (existing: ExistingHighlightAnchor) => boolean;
   }[],
 ): Promise<{ ownerId: string; ids: string[]; existing: boolean[]; colors: (string | null)[] }> {
   const ownerId = await highlightOwnerOf(actor);
+  const targetOf = (a: { docId?: string | null; targetAnnotationId?: string | null }) => a.docId ?? a.targetAnnotationId ?? null;
   const result = await prisma.$transaction(async (tx) => {
-    const targetIds = [...new Set(items.map((i) => i.anchor.docId ?? i.anchor.targetAnnotationId).filter((id): id is string => !!id))].sort();
+    const targetIds = [...new Set(items.map((i) => targetOf(i.anchor)).filter((id): id is string => !!id))].sort();
     for (const targetId of targetIds) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${HIGHLIGHT_LOCK_SPACE}::int4, hashtext(${ownerId} || '/' || ${targetId}))`;
     }
+    // Every anchor of the owner's that an item could match, in one query: a
+    // match has the item's words, so only those are asked for.
+    const matchable = (a: HighlightAnchorRow) =>
+      !!targetOf(a) && a.selectorKind === "DOC_RANGE" && a.anchorFrom != null && a.anchorTo != null && a.ydocUpdateId != null;
+    const texts = [...new Set(items.flatMap((i) => (matchable(i.anchor) ? [i.anchor.quotedText ?? ""] : [])))];
+    const rows =
+      texts.length === 0
+        ? []
+        : await tx.highlight.findMany({
+            where: {
+              ownerId,
+              anchor: {
+                selectorKind: "DOC_RANGE",
+                quotedText: { in: texts },
+                OR: [{ docId: { in: targetIds } }, { targetAnnotationId: { in: targetIds } }],
+              },
+            },
+            select: {
+              id: true,
+              color: true,
+              anchor: {
+                select: { docId: true, targetAnnotationId: true, anchorFrom: true, anchorTo: true, ydocUpdateId: true, quotedText: true, selectorKind: true, selector: true },
+              },
+            },
+            orderBy: { createdAt: "asc" },
+          });
+    type Candidate = { id: string; color: string | null; target: string; stamp: bigint; existing: ExistingHighlightAnchor };
+    const candidates: Candidate[] = rows.flatMap((row) => {
+      const a = row.anchor;
+      const target = a && targetOf(a);
+      if (!a || !target || a.anchorFrom === null || a.anchorTo === null || a.ydocUpdateId === null) return [];
+      const existing = { from: a.anchorFrom, to: a.anchorTo, quotedText: a.quotedText, selector: parseSelector(a.selectorKind, a.selector) };
+      return [{ id: row.id, color: row.color, target, stamp: a.ydocUpdateId, existing }];
+    });
+
     const ids: string[] = [];
     const existing: boolean[] = [];
     const colors: (string | null)[] = [];
     for (const item of items) {
       const a = item.anchor;
       const color = item.color ?? null;
-      const same =
-        (a.docId || a.targetAnnotationId) && a.selectorKind === "DOC_RANGE" && a.anchorFrom != null && a.anchorTo != null && a.ydocUpdateId != null
-          ? await tx.highlight.findFirst({
-              where: {
-                ownerId,
-                anchor: {
-                  docId: a.docId ?? null,
-                  targetAnnotationId: a.targetAnnotationId ?? null,
-                  selectorKind: "DOC_RANGE",
-                  anchorFrom: a.anchorFrom,
-                  anchorTo: a.anchorTo,
-                  ydocUpdateId: BigInt(a.ydocUpdateId),
-                },
-              },
-              select: { id: true, color: true },
-            })
-          : null;
+      let same: Candidate | undefined;
+      if (matchable(a)) {
+        const target = targetOf(a);
+        const stamp = BigInt(a.ydocUpdateId!);
+        const mine = candidates.filter((c) => c.target === target && c.existing.quotedText === (a.quotedText ?? ""));
+        same =
+          mine.find((c) => c.stamp === stamp && c.existing.from === a.anchorFrom && c.existing.to === a.anchorTo) ??
+          (item.samePassage ? mine.find((c) => c.stamp !== stamp && item.samePassage!(c.existing)) : undefined);
+      }
       if (same) {
         if (item.recolorExisting && same.color !== color) {
           await tx.highlight.update({ where: { id: same.id }, data: { color } });
+          same.color = color;
         }
         ids.push(same.id);
         existing.push(true);
-        colors.push(item.recolorExisting ? color : same.color);
+        colors.push(same.color);
         continue;
       }
       const row = await tx.highlight.create({
@@ -163,6 +201,16 @@ export async function createHighlights(
       ids.push(row.id);
       existing.push(false);
       colors.push(color);
+      // So a second item for the same passage in this call is answered by this one.
+      if (matchable(a)) {
+        candidates.push({
+          id: row.id,
+          color,
+          target: targetOf(a)!,
+          stamp: BigInt(a.ydocUpdateId!),
+          existing: { from: a.anchorFrom!, to: a.anchorTo!, quotedText: a.quotedText ?? "", selector: parseSelector("DOC_RANGE", a.selector ?? null) },
+        });
+      }
     }
     return { ids, existing, colors };
   });

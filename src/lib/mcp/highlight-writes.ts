@@ -3,6 +3,7 @@ import { ApiError, invalid } from "@/lib/api/errors";
 import { readableAnnotationsWhere } from "@/lib/annotation-authz";
 import { hasQuote } from "@/lib/quote-resolve";
 import { ydocRangeAnchorColumns } from "@/lib/anchors/capture";
+import { resolveAnchorInDoc } from "@/lib/anchors";
 import {
   assertMayHighlightNote,
   clearHighlights,
@@ -11,7 +12,6 @@ import {
   highlightNoteOf,
   highlightScopeWhere,
   removeHighlights,
-  type HighlightAnchorRow,
   type HighlightScope,
 } from "@/lib/highlight-write";
 import type { McpContext, ToolResult } from "./tool";
@@ -27,7 +27,9 @@ import { clip, LISTED_QUOTE_CHARS } from "./shape";
 // What is written is the person's: a bot's highlights are its person's
 // (`highlightOwnerOf`), for them to see on the doc and mark Done. A passage
 // already highlighted is answered with `existing: true` rather than written
-// again (`createHighlights`), so a repeat changes nothing and needs no
+// again (`createHighlights`), at the version named or, when the doc has changed
+// since, one measured earlier that resolves to the same range now (what a read
+// shows it at), so a repeat changes nothing and needs no
 // `onceWithin` (MCP.md §4). A color given is set on it, though, which is how
 // a highlight is recolored over MCP: setting a color twice is still one change.
 //
@@ -83,7 +85,7 @@ export async function highlightFor(ctx: McpContext, input: { on: string; highlig
   const states = new DocAnchorStates();
   const noteState = target.noteId === null ? null : await noteAnchorState(target.noteId);
   const anchored = target.noteId === null ? { kind: "doc" as const, id: target.doc.id } : { kind: "annotation" as const, id: target.noteId };
-  const items: { anchor: HighlightAnchorRow; note: string | null; color: string | null; recolorExisting: boolean }[] = [];
+  const items: Parameters<typeof createHighlights>[1] = [];
   const shown: string[] = [];
   for (const [i, h] of input.highlights.entries()) {
     try {
@@ -92,7 +94,20 @@ export async function highlightFor(ctx: McpContext, input: { on: string; highlig
       const color = highlightColorOf(h.color);
       const note = highlightNoteOf(h.note);
       const at = noteState ? await anchorInNote(noteState, h) : await anchorInDoc(target.doc.id, h, states);
-      items.push({ anchor: ydocRangeAnchorColumns(anchored, at, at.stamp), note, color, recolorExisting: h.color !== undefined });
+      // What the passage was measured in: the doc at its stamp (already built
+      // for the quote, so no second replay), or the note's settled body.
+      const body = noteState ? noteState.node : (await states.at(target.doc.id, at.stamp)).state.node;
+      items.push({
+        anchor: ydocRangeAnchorColumns(anchored, at, at.stamp),
+        note,
+        color,
+        recolorExisting: h.color !== undefined,
+        samePassage: (existing) => {
+          const chips = existing.selector?.kind === "DOC_RANGE" ? existing.selector.selector.chips : undefined;
+          const now = resolveAnchorInDoc(body, existing.from, existing.to, existing.quotedText, undefined, chips);
+          return now?.from === at.from && now?.to === at.to;
+        },
+      });
       shown.push(at.shown);
     } catch (err) {
       if (!(err instanceof ApiError) || input.highlights.length === 1) throw err;

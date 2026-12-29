@@ -298,8 +298,9 @@ travels, buys nothing over an HTTPS bearer token here and is not adopted.
     add text. Every other write changes nothing more when repeated (`tag`, `untag`,
     `rename_file`, `edit_link`, `edit_note`, `manage`, `highlight`, `unhighlight`), so a
     repeat of one simply runs: tag, untag and tag again leaves the tag on. `highlight` adds
-    rows and is still in this list, because a passage already highlighted at the same
-    version is answered with that highlight and `existing: true` rather than written again
+    rows and is still in this list, because a passage already highlighted, at that version
+    or at an earlier one that resolves to the same range now, is answered with that
+    highlight and `existing: true` rather than written again
     ([HIGHLIGHTS.md](HIGHLIGHTS.md), "Writing one"); a day-long refusal would stop a
     passage marked Done being marked again.
   - **Each covered write is a row in `api_write`**, under its token and a key (the schema

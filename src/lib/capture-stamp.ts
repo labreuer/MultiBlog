@@ -1,6 +1,7 @@
 import type { Actor } from "@/lib/actor";
 import { canUserSeeDocHistory } from "@/lib/doc-authz";
 import { isDocVersion } from "@/lib/doc-state";
+import { parseUpdateId } from "@/lib/diff-side";
 import { resolveUpdateIdForSnapshot } from "@/lib/ydoc-version";
 import { ydocStore } from "../../server/ydoc-store";
 
@@ -43,8 +44,9 @@ export async function resolveCaptureStamp(ydocId: string, atVersion: string | un
  * about which ids the log holds: every id they send is ignored alike.
  */
 export async function scrubbedCaptureStamp(actor: Actor, docId: string, updateId: unknown): Promise<bigint | null> {
-  if (typeof updateId !== "string" || !/^\d{1,19}$/.test(updateId)) return null;
+  // A bigint the database can hold, or a larger one would be a 500 from the query below.
+  const id = typeof updateId === "string" ? parseUpdateId(updateId) : null;
+  if (id === null) return null;
   if (!(await canUserSeeDocHistory(actor.userId, actor.role, docId))) return null;
-  const id = BigInt(updateId);
   return (await isDocVersion(docId, id)) ? id : null;
 }

@@ -8,7 +8,7 @@ import { AnnotationClick } from "@/lib/annotation-click-extension";
 import {
   AnnotationHighlight,
   annotationHighlightKey,
-  getHighlightRanges,
+  getHighlightPlaces,
   highlightAnchorInputs,
   setAnnotationAnchors,
   type AnnotationAnchorInput,
@@ -277,11 +277,7 @@ export default function AnnotationBodyReader({
   const hasHighlights = mine.length > 0;
   useEffect(() => {
     if (!editor || !reportPositions || !hasHighlights) return;
-    const report = () => {
-      const positions = new Map<string, number>();
-      for (const [id, range] of getHighlightRanges(editor.state)) positions.set(id, range.from);
-      reportPositions(annotationId, positions);
-    };
+    const report = () => reportPositions(annotationId, getHighlightPlaces(editor.state));
     report();
     editor.on("transaction", report);
     return () => {
@@ -298,6 +294,11 @@ export default function AnnotationBodyReader({
     root.addEventListener(HIGHLIGHT_HIT_EVENT, onHit);
     return () => root.removeEventListener(HIGHLIGHT_HIT_EVENT, onHit);
   }, [setOpenHighlight]);
+  // A selection here closes it, as in the doc's text (DocReadingBody).
+  const selecting = selection.pending !== null;
+  useEffect(() => {
+    if (selecting) setOpenHighlight?.(null);
+  }, [selecting, setOpenHighlight]);
 
   // `.prose` on both copies, not just the editor's. Every decoration this
   // surface draws is styled by a rule *scoped under `.prose`* in

@@ -11,7 +11,7 @@ import { AnnotationClick } from "@/lib/annotation-click-extension";
 import {
   AnnotationHighlight,
   anchoredLinkAnchorInputs,
-  getHighlightRanges,
+  getHighlightPlaces,
   highlightAnchorInputs,
   setAnnotationAnchors,
   type AnnotationAnchorInput,
@@ -109,12 +109,11 @@ function jumpToAnnotationEntry(ids: string[]) {
 // docs/HIGHLIGHTS.md — where each of the viewer's highlights sits now, for the
 // byline's list: its order, and which have lost their passage. Not while
 // scrubbed, where the body is an earlier version and a highlight missing from
-// it is not lost.
+// it is not lost; one made meanwhile is in no report yet, which the list reads
+// as not yet placed.
 function reportHighlightPositions(target: Editor, highlights: ReturnType<typeof useHighlights>, scrubbed: boolean) {
   if (!highlights || scrubbed) return;
-  const positions = new Map<string, number>();
-  for (const [id, range] of getHighlightRanges(target.state)) positions.set(id, range.from);
-  highlights.reportPositions(null, positions);
+  highlights.reportPositions(null, getHighlightPlaces(target.state));
 }
 
 // The reading view at /doc/[slug] (PLAN.md §12g): live doc content, where
@@ -212,14 +211,17 @@ export default function DocReadingBody({
     onLiveUpdate,
     onSelectionUpdate: selection.capture,
     onContentPushed: (liveEditor) => {
-      // Back at the live end after a scrub: an earlier version can hold none
-      // of a passage that is in the live text, and a doc's detached anchor is
-      // never retried on a content push (annotation-highlight-extension.ts),
-      // so every annotation, link part and highlight the scrub detached would
-      // stay detached until the list next changed. A push of the same list is
-      // the retry that rule waits for, once, here.
-      if (repushAfterScrubRef.current && !scrubFrozenRef.current) {
-        repushAfterScrubRef.current = false;
+      // Each version the scrub bar shows, and the live end after it: an
+      // earlier version can hold none of a passage that is in the next one,
+      // and a doc's detached anchor is never retried on a content push
+      // (annotation-highlight-extension.ts), so every annotation, link part
+      // and highlight one version detached would stay detached through every
+      // later one until the list next changed. A push of the same list is the
+      // retry that rule waits for. While scrubbed, a content push is a move of
+      // the bar (live changes are held), so this runs once per version shown,
+      // never per remote keystroke.
+      if (scrubFrozenRef.current || repushAfterScrubRef.current) {
+        if (!scrubFrozenRef.current) repushAfterScrubRef.current = false;
         setAnnotationAnchors(liveEditor.view, allAnchorsRef.current);
       }
       selection.reresolve(liveEditor);
@@ -293,6 +295,12 @@ export default function DocReadingBody({
     container.addEventListener(HIGHLIGHT_HIT_EVENT, onHit);
     return () => container.removeEventListener(HIGHLIGHT_HIT_EVENT, onHit);
   }, [setOpenHighlight]);
+  // A selection here closes it, so the two popovers never stand together: the
+  // double-click whose first click opened it, or a drag that began on it.
+  const selecting = selection.pending !== null;
+  useEffect(() => {
+    if (selecting) setOpenHighlight?.(null);
+  }, [selecting, setOpenHighlight]);
 
   function handleUnfreeze() {
     selection.clear();

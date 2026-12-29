@@ -84,9 +84,15 @@ invariant), with two front doors: the reading view's server actions
   the owner, doc or note, offsets and version stamp, and answers the highlight already there (MCP
   marks it `existing: true`) with its note left as it was. So a retry or a second click on
   Highlight makes no duplicate, and a passage marked Done can be marked again at once, which
-  is why `highlight` takes no day-long `onceWithin` (MCP.md §4). The match is exact: the same
-  words measured at another version are a second highlight. The check and the insert sit
-  under an advisory lock per owner and doc or note, so two concurrent calls can't both miss.
+  is why `highlight` takes no day-long `onceWithin` (MCP.md §4). From the reading view the
+  match is exact: the same words measured at another version are a second highlight. MCP
+  also counts one of the owner's with the same words at another stamp whose anchor resolves
+  (`resolveAnchorInDoc`, from its own offsets) to exactly the new range in what the new one
+  was measured in, the doc at its stamp or the note's body: where a read places it. Its
+  `version` is optional, so without this a retry after the doc changed would be measured at
+  a newer tail and double every passage. The candidates are one query of the owner's anchors
+  with the items' words, and the check and the insert sit under an advisory lock per owner
+  and doc or note, so two concurrent calls can't both miss.
 - **Every other write is scoped to the owner by its `where`**: `removeHighlights`,
   `clearHighlights`, `setHighlightNote`. An id that isn't the owner's is passed over as
   one that doesn't exist.
@@ -137,7 +143,11 @@ whose highlights these are, so nothing in it checks again (`TagChips`' stance). 
 - **Clicking.** `HighlightClick` (`src/lib/highlight-click-extension.ts`) comes after
   `AnnotationClick`, so a span that is both jumps to the annotation's card. A click on a
   highlight dispatches `highlight-hit` on the editor's DOM, and `DocReadingBody` opens
-  `HighlightPopover` for it. An event rather than a callback option, because the reading
+  `HighlightPopover` for it. What was hit is the painted span under the pointer
+  (`data-highlight-ids`), not the position the click resolves to, which for a click in the
+  blank space after a line is that line's end. A pending selection closes the popover, so
+  a double-click, whose first click opened it, or a drag begun on a highlight never leaves
+  it standing beside the selection popover. An event rather than a callback option, because the reading
   editor is built once, and a callback would have to reach the surface's current state through
   a ref. The popover shows the note (Add note / Edit note), who made it when that wasn't the
   viewer, and **Done**. floating-ui places it against the highlight's first span, found by id
@@ -151,14 +161,18 @@ whose highlights these are, so nothing in it checks again (`TagChips`' stance). 
   which hides the wash and stands the click down through `data-highlights-hidden` on the body
   (a per-visit choice, in no storage), and **Clear all**, with a confirmation in the panel
   rather than a browser dialog.
-- **Positions.** The order and the lost ones come from `getHighlightRanges`, which
-  `DocReadingBody` reports after each anchor push and content push. It doesn't report while
-  the scrub bar shows an earlier version, where a highlight missing from that version is not
-  lost.
-- **Back from a scrub.** An earlier version may hold none of a passage the live text has, so
-  the scrub detaches it, and a doc's detached anchor is never retried on a content push. The
-  first content push back at the live end therefore pushes the anchor list again, which is
-  the retry that rule waits for. It covers annotations and link parts alike.
+- **Positions.** The order and the lost ones come from `getHighlightPlaces`, which
+  `DocReadingBody` reports after each anchor push and content push: every highlight the body
+  was given, by where it starts, or null when its passage isn't there, which is lost. It
+  doesn't report while the scrub bar shows an earlier version, where a highlight missing
+  from that version is not lost. One the last report doesn't name (one made while scrubbed)
+  is not yet placed, as are those of a body that hasn't reported, and sorts after its body's
+  placed ones.
+- **Across a scrub.** One version may hold none of a passage the next has, so showing it
+  detaches that anchor, and a doc's detached anchor is never retried on a content push. Every
+  content push while scrubbed (one per version shown: live changes are held then), and the
+  first back at the live end, therefore pushes the anchor list again, which is the retry that
+  rule waits for. It covers annotations and link parts alike.
 - **A throw is an inline message.** An action that throws (a lost connection, an expired
   session) inside an async transition would reach the nearest error boundary and replace the
   reading view, losing a note being written. So the context's `add` and `editNote`, and the

@@ -45,13 +45,17 @@ export default function HighlightsMenu() {
   const noteOrder = new Map(ctx.notes.map((note, i) => [note.id, i]));
 
   // The doc's own first, in the text's order once the reading body has placed
-  // them, and then each note's in that note's. One whose body hasn't said
-  // where it is stays in the order it was made, which the sort keeps.
+  // them, and then each note's in that note's. One not yet placed comes after
+  // its body's placed ones, in the order it was made, which the sort keeps.
   const placed: HighlightView[] = [];
   const lost: HighlightView[] = [];
   for (const h of highlights) (placeOf(h) === "lost" ? lost : placed).push(h);
   const bodyOf = (h: HighlightView) => (h.noteId === null ? -1 : (noteOrder.get(h.noteId) ?? noteOrder.size));
-  placed.sort((a, b) => bodyOf(a) - bodyOf(b) || Number(placeOf(a) ?? 0) - Number(placeOf(b) ?? 0));
+  const posOf = (h: HighlightView) => {
+    const place = placeOf(h);
+    return typeof place === "number" ? place : Number.MAX_SAFE_INTEGER;
+  };
+  placed.sort((a, b) => bodyOf(a) - bodyOf(b) || posOf(a) - posOf(b));
 
   function jump(h: HighlightView) {
     if (menuRef.current) menuRef.current.open = false;
