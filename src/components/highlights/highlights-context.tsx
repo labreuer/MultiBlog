@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 import { addHighlight, addNoteHighlight, editHighlightColor, editHighlightNote, removeHighlightsInDoc } from "@/app/actions/highlights";
 import { parseHighlightColor } from "@/lib/highlight-color";
 import type { HighlightView } from "@/lib/highlight-data";
+import { UNREACHABLE_MESSAGE } from "@/lib/unreachable-message";
 
 // docs/HIGHLIGHTS.md — the viewer's highlights on the doc being read and in
 // the notes on it, shared by what shows them: the reading body and each note's
@@ -90,13 +91,9 @@ export function useHighlightPlace(): (highlight: HighlightView) => number | "los
   );
 }
 
-/**
- * What `add` and `editNote` answer when the action threw rather than refused:
- * a lost connection, or a session that has expired. Caught here because an
- * error thrown inside an async transition goes to the nearest error boundary,
- * which would replace the reading view and lose a note being written.
- */
-const UNREACHABLE = "That didn't reach the server; check that you're still signed in, and try again.";
+// `add`, `editNote` and `setColor` answer UNREACHABLE_MESSAGE when the action
+// threw rather than refused, so a note being written isn't lost to an error
+// boundary replacing the reading view.
 
 /**
  * Where a tab keeps the color it last picked, which its next highlight takes
@@ -170,7 +167,7 @@ export function HighlightsProvider({
     try {
       result = await action();
     } catch {
-      return UNREACHABLE;
+      return UNREACHABLE_MESSAGE;
     }
     if (result.error || !result.highlight) return result.error ?? "That passage couldn't be highlighted.";
     const added = result.highlight;
@@ -213,7 +210,7 @@ export function HighlightsProvider({
     try {
       result = await editHighlightNote(id, note);
     } catch {
-      return UNREACHABLE;
+      return UNREACHABLE_MESSAGE;
     }
     if (result.error) return result.error;
     const trimmed = note.trim();
@@ -226,7 +223,7 @@ export function HighlightsProvider({
     try {
       result = await editHighlightColor(id, color);
     } catch {
-      return UNREACHABLE;
+      return UNREACHABLE_MESSAGE;
     }
     if (result.error || result.color === undefined) return result.error ?? "That color couldn't be saved.";
     const saved = result.color;

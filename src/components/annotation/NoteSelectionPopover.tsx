@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { NoteSelection } from "./use-note-selection";
 import styles from "./AnnotationPopover.module.css";
 import composerStyles from "./AnnotationComposer.module.css";
+import { UNREACHABLE_MESSAGE } from "@/lib/unreachable-message";
 
 /**
  * docs/ANNOTATIONS.md, "Replies anchor into their parent" — what a selection
@@ -40,7 +41,7 @@ export default function NoteSelectionPopover({
       try {
         message = await onHighlight();
       } catch {
-        message = "That didn't reach the server; check that you're still signed in, and try again.";
+        message = UNREACHABLE_MESSAGE;
       }
       if (message) setError(message);
     });

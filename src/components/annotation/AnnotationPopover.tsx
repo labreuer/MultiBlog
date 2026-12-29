@@ -7,6 +7,7 @@ import type { AnnotationConnectionBundle } from "@/lib/annotation-connection";
 import { useAnnotationMove } from "./annotation-move-context";
 import styles from "./AnnotationPopover.module.css";
 import composerStyles from "./AnnotationComposer.module.css";
+import { UNREACHABLE_MESSAGE } from "@/lib/unreachable-message";
 
 type Props = {
   docId: string;
@@ -146,7 +147,7 @@ export default function AnnotationPopover({
       try {
         message = await action();
       } catch {
-        message = "That didn't reach the server; check that you're still signed in, and try again.";
+        message = UNREACHABLE_MESSAGE;
       }
       if (message) setError(message);
     });
