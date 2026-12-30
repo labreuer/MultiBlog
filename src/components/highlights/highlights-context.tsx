@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useMemo, useState, type ReactNo
 import { addHighlight, addNoteHighlight, editHighlightColor, editHighlightNote, removeHighlightsInDoc } from "@/app/actions/highlights";
 import { parseHighlightColor } from "@/lib/highlight-color";
 import type { HighlightView } from "@/lib/highlight-data";
+import { highlightPlace, type HighlightPositions } from "@/lib/highlight-order";
 import { UNREACHABLE_MESSAGE } from "@/lib/unreachable-message";
 
 // docs/HIGHLIGHTS.md — the viewer's highlights on the doc being read and in
@@ -63,32 +64,17 @@ type HighlightsValue = {
 
 const HighlightsContext = createContext<HighlightsValue | null>(null);
 
-/**
- * Each body's highlights' positions as last reported, by note id, and "" for
- * the doc's own text. A context of its own, read by the byline's list alone:
- * every note reports as it mounts, and in the value above each report would
- * re-render every other note.
- *
- * A highlight its body's report places at null has lost its passage. One the
- * report leaves out wasn't given to that body when it reported (one made while
- * the doc is scrubbed), and a body that hasn't reported (its card is
- * collapsed) says nothing about its highlights: both are not yet placed.
- */
-type PositionsByBody = ReadonlyMap<string, ReadonlyMap<string, number | null>>;
-const NO_POSITIONS: PositionsByBody = new Map();
-const PositionsContext = createContext<PositionsByBody>(NO_POSITIONS);
+// Each body's highlights' positions as last reported (highlight-order.ts). A
+// context of its own, read by the byline's list alone: every note reports as
+// it mounts, and in the value above each report would re-render every other
+// note.
+const NO_POSITIONS: HighlightPositions = new Map();
+const PositionsContext = createContext<HighlightPositions>(NO_POSITIONS);
 
 /** Where one highlight sits in its body, "lost", or null while its body hasn't said. */
 export function useHighlightPlace(): (highlight: HighlightView) => number | "lost" | null {
   const positions = useContext(PositionsContext);
-  return useCallback(
-    (highlight) => {
-      const body = positions.get(highlight.noteId ?? "");
-      if (!body?.has(highlight.id)) return null;
-      return body.get(highlight.id) ?? "lost";
-    },
-    [positions],
-  );
+  return useCallback((highlight) => highlightPlace(positions, highlight), [positions]);
 }
 
 // `add`, `editNote` and `setColor` answer UNREACHABLE_MESSAGE when the action

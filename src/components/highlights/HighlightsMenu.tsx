@@ -4,6 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { useCloseOnOutsideClick } from "@/components/use-close-on-outside-click";
 import type { HighlightView } from "@/lib/highlight-data";
 import { highlightLayer } from "@/lib/highlight-color";
+import { orderHighlights } from "@/lib/highlight-order";
 import { jumpToHighlight } from "./highlight-dom";
 import { useHighlightPlace, useHighlights, type HighlightNote } from "./highlights-context";
 import styles from "./Highlights.module.css";
@@ -42,20 +43,12 @@ export default function HighlightsMenu() {
   if (!ctx || ctx.highlights.length === 0) return null;
   const { highlights } = ctx;
   const notes = new Map(ctx.notes.map((note) => [note.id, note]));
-  const noteOrder = new Map(ctx.notes.map((note, i) => [note.id, i]));
 
-  // The doc's own first, in the text's order once the reading body has placed
-  // them, and then each note's in that note's. One not yet placed comes after
-  // its body's placed ones, in the order it was made, which the sort keeps.
-  const placed: HighlightView[] = [];
-  const lost: HighlightView[] = [];
-  for (const h of highlights) (placeOf(h) === "lost" ? lost : placed).push(h);
-  const bodyOf = (h: HighlightView) => (h.noteId === null ? -1 : (noteOrder.get(h.noteId) ?? noteOrder.size));
-  const posOf = (h: HighlightView) => {
-    const place = placeOf(h);
-    return typeof place === "number" ? place : Number.MAX_SAFE_INTEGER;
-  };
-  placed.sort((a, b) => bodyOf(a) - bodyOf(b) || posOf(a) - posOf(b));
+  const { placed, lost } = orderHighlights(
+    highlights,
+    ctx.notes.map((note) => note.id),
+    placeOf,
+  );
 
   function jump(h: HighlightView) {
     if (menuRef.current) menuRef.current.open = false;

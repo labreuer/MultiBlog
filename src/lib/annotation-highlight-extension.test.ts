@@ -7,6 +7,7 @@ import {
   AnnotationHighlight,
   annotationHighlightKey,
   getAnnotationAnchorRanges,
+  getHighlightPlaces,
   type AnnotationAnchorInput,
 } from "./annotation-highlight-extension";
 
@@ -103,4 +104,35 @@ test("an anchor push starts from the tracked range, not the stored one", () => {
   // Someone else posts; the list arrives again with the same stored columns.
   const pushed = moved.apply(moved.tr.setMeta(annotationHighlightKey, [anchor]));
   assert.deepEqual(getAnnotationAnchorRanges(pushed).get("a1"), tracked);
+});
+
+// docs/HIGHLIGHTS.md, "Across a scrub": the scrub bar moves the reading view
+// through versions with content pushes, and on a doc a detached anchor is not
+// retried on one. These pin the two facts DocReadingBody's re-push rests on:
+// a content push alone leaves it detached, and a push of the same list finds it.
+test("a doc's highlight one version detached is found again by a push of the same list, not by content alone", () => {
+  const withPassage = docOf(para("The fox jumps over the dog."));
+  const without = docOf(para("Nothing here but cats."));
+  const at = (doc: PMNode) => {
+    const text = doc.textContent;
+    const from = text.indexOf("fox jumps") + 1; // a paragraph opens at position 1
+    return { from, to: from + "fox jumps".length };
+  };
+  const highlight: AnnotationAnchorInput = { id: "h1", ...at(withPassage), quotedText: "fox jumps", kind: "highlight" };
+  const note: AnnotationAnchorInput = { id: "n1", ...at(withPassage), quotedText: "fox jumps" };
+  const start = EditorState.create({ doc: withPassage, plugins: [plugin([highlight, note])] });
+  // Only highlights are reported, and a placed one by where it starts.
+  assert.deepEqual(getHighlightPlaces(start), new Map([["h1", highlight.from]]));
+
+  // Scrubbed to a version without the passage: given, and lost.
+  const earlier = pushContent(start, without);
+  assert.deepEqual(getHighlightPlaces(earlier), new Map([["h1", null]]));
+
+  // On to a version that has it again: content alone leaves it detached...
+  const later = pushContent(earlier, docOf(para("The fox jumps over the dog.")));
+  assert.deepEqual(getHighlightPlaces(later), new Map([["h1", null]]));
+  // ...and the same list pushed again finds it.
+  const repushed = later.apply(later.tr.setMeta(annotationHighlightKey, [highlight, note]));
+  assert.deepEqual(getHighlightPlaces(repushed), new Map([["h1", highlight.from]]));
+  assert.deepEqual(getAnnotationAnchorRanges(repushed).get("n1"), { from: note.from, to: note.to });
 });

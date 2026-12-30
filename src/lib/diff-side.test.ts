@@ -36,6 +36,12 @@ test("anything else is refused, so the route answers 404 before the database is 
   assert.equal(parseUpdateId("1"), BigInt("1"));
   assert.equal(parseUpdateId("0"), null);
   assert.equal(parseUpdateId(" 1"), null);
+  // Postgres's largest bigint, and the first id past it: a 19-digit id the
+  // grammar accepts would otherwise be a 500 from the query it reaches.
+  assert.equal(parseUpdateId("9223372036854775807"), BigInt("9223372036854775807"));
+  assert.equal(parseUpdateId("9223372036854775808"), null);
+  assert.equal(parseUpdateId("9999999999999999999"), null);
+  assert.equal(parseUpdateId("10000000000000000000"), null);
 });
 
 test("a diff path parses back to its sides", () => {

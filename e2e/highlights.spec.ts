@@ -23,6 +23,7 @@ import {
   getAnnotationStates,
   getReplyAnchorFacts,
   getTestHighlights,
+  setTestDocBody,
 } from "./db";
 import { createAgent } from "./mcp";
 
@@ -364,6 +365,112 @@ test.describe("highlights in a note", () => {
     await expect(page.locator("[data-highlight-ids]")).toHaveCount(0);
     expect(await getTestHighlights(sharedDoc.id)).toEqual([]);
   });
+});
+
+const docBody = (page: Page) => page.locator('[aria-label="Post body"]');
+const washInDoc = (page: Page) => docBody(page).locator("[data-highlight-ids]");
+/** The popover's own buttons, by name, in the order they stand: not the swatches. */
+const popoverActions = (page: Page) => popover(page).getByRole("button", { name: /^(Add note|Edit note|Remove|Close|Save|Cancel)$/ });
+
+async function highlightInDoc(page: Page, needle: string) {
+  await expect(page.getByTestId("live-doc-synced")).toBeAttached({ timeout: 15_000 });
+  await selectTextInBody(page, needle);
+  await page.getByTestId("annotation-popup").getByRole("button", { name: "Highlight" }).click();
+  await expect(washInDoc(page)).toHaveText(needle);
+}
+
+/** After a click: a frame for anything it set off to render. */
+const settle = (page: Page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+test.describe("highlights in a doc", () => {
+  test("its popover saves a note and a color that outlast a reload, and removes it, its buttons in the house order", async ({
+    page,
+    sharedDoc,
+  }) => {
+    await page.goto(`/doc/${sharedDoc.slug}`);
+    await highlightInDoc(page, QUOTED_TEXT);
+    await washInDoc(page).click();
+    await expect(popover(page)).toContainText("Highlighted for you alone.");
+    await expect(popoverActions(page)).toHaveText(["Add note", "Remove", "Close"]);
+
+    await popover(page).getByRole("button", { name: "Add note" }).click();
+    await expect(popoverActions(page)).toHaveText(["Save", "Cancel"]);
+    await popover(page).getByRole("textbox").fill("E2E why this passage");
+    await popover(page).getByRole("button", { name: "Save" }).click();
+    await expect(popover(page)).toContainText("E2E why this passage");
+    await expect(popoverActions(page)).toHaveText(["Edit note", "Remove", "Close"]);
+    await popover(page).getByRole("button", { name: "Green" }).click();
+    await expect(popover(page).getByRole("button", { name: "Green" })).toHaveAttribute("aria-pressed", "true");
+    await popover(page).getByRole("button", { name: "Close" }).click();
+    await expect(popover(page)).toHaveCount(0);
+    await expect(washInDoc(page)).toHaveText(QUOTED_TEXT);
+
+    await page.reload();
+    await washInDoc(page).click();
+    await expect(popover(page)).toContainText("E2E why this passage");
+    await expect(popover(page).getByRole("button", { name: "Green" })).toHaveAttribute("aria-pressed", "true");
+    await popover(page).getByRole("button", { name: "Remove" }).click();
+    await expect(washInDoc(page)).toHaveCount(0);
+    await expect(menu(page)).toHaveCount(0);
+    await expect.poll(() => getTestHighlights(sharedDoc.id)).toEqual([]);
+  });
+
+  test("a click past the line it ends opens nothing, a double-click on it selects, and a click on it opens it", async ({
+    page,
+    sharedDoc,
+  }) => {
+    await page.goto(`/doc/${sharedDoc.slug}`);
+    // The paragraph's last words, so its end is the highlight's end.
+    await highlightInDoc(page, "river bank.");
+    const wash = (await washInDoc(page).boundingBox())!;
+    const line = (await docBody(page).locator("p").first().boundingBox())!;
+    expect(wash.x + wash.width, "the line must leave blank space after its end").toBeLessThan(line.x + line.width - 40);
+    const y = wash.y + wash.height / 2;
+
+    // The blank after the line, which ProseMirror resolves to the line's end,
+    // the position its range ends at.
+    await page.mouse.click(line.x + line.width - 8, y);
+    await settle(page);
+    await expect(popover(page)).toHaveCount(0);
+
+    // A double-click on its first word selects the word, and leaves no popover standing beside the selection's.
+    await page.mouse.dblclick(wash.x + 8, y);
+    await expect(page.getByTestId("annotation-popup")).toBeVisible();
+    await settle(page);
+    await expect(popover(page)).toHaveCount(0);
+    await page.getByTestId("annotation-popup").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByTestId("annotation-popup")).toHaveCount(0);
+
+    // And one click on its words opens it.
+    await page.waitForTimeout(700);
+    await washInDoc(page).click();
+    await expect(popover(page)).toBeVisible();
+  });
+});
+
+test("over MCP: a retry after the doc has changed answers the highlight already made", async ({ request }) => {
+  const agent = await createAgent(request);
+  const sentence = "The fox jumps over the dog.";
+  const doc = await createTestDoc({ authorEmail: ADMIN_EMAIL, visibility: "SHARED", bodyText: sentence });
+  try {
+    const url = `/doc/${doc.slug}`;
+    const made = await agent.call("highlight", { on: url, highlights: [{ quote: "the dog", note: "First." }] });
+    expect(made.isError, JSON.stringify(made.error)).toBe(false);
+    const [first] = made.result.highlights as { id: string }[];
+
+    // A paragraph added above: the passage's offsets are not what they were.
+    const para = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
+    await setTestDocBody({ docId: doc.id, content: [para("A new opening paragraph."), para(sentence)] });
+
+    const again = await agent.call("highlight", { on: url, highlights: [{ quote: "the dog", note: "Second." }] });
+    expect(again.isError, JSON.stringify(again.error)).toBe(false);
+    expect(again.result).toMatchObject({ total: 1, highlights: [{ id: first.id, existing: true }] });
+    const read = await agent.call("read", { url, include: ["highlights"] });
+    expect((read.result.highlights as { items: Record<string, unknown>[] }).items).toMatchObject([{ id: first.id, note: "First." }]);
+  } finally {
+    await deleteTestDoc(doc.id);
+    await agent.dispose();
+  }
 });
 
 test("over MCP: a note is highlighted by id or card, listed on its doc, and unhighlighted; a draft and a PDF's note are not", async ({ request }) => {
