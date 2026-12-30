@@ -161,7 +161,16 @@ export async function createHighlights(
             },
             orderBy: { createdAt: "asc" },
           });
-    type Candidate = { id: string; color: string | null; target: string; stamp: bigint; existing: ExistingHighlightAnchor };
+    // `pending` is a row this call makes, not yet inserted: a match on it
+    // changes what goes in rather than updating a row that isn't there.
+    type Candidate = {
+      id: string;
+      color: string | null;
+      target: string;
+      stamp: bigint;
+      existing: ExistingHighlightAnchor;
+      pending?: Prisma.HighlightCreateManyInput;
+    };
     const candidates: Candidate[] = rows.flatMap((row) => {
       const a = row.anchor;
       const target = a && targetOf(a);
@@ -172,7 +181,9 @@ export async function createHighlights(
 
     const ids: string[] = [];
     const existing: boolean[] = [];
-    const colors: (string | null)[] = [];
+    // Each id's color once every item has had its say, so two items for one
+    // passage both answer the color it ends with.
+    const colorOf = new Map<string, string | null>();
     const madeAt = Date.now();
     const fresh: Prisma.HighlightCreateManyInput[] = [];
     const freshAnchors: Prisma.HighlightAnchorCreateManyInput[] = [];
@@ -190,12 +201,13 @@ export async function createHighlights(
       }
       if (same) {
         if (item.recolorExisting && same.color !== color) {
-          await tx.highlight.update({ where: { id: same.id }, data: { color } });
+          if (same.pending) same.pending.color = color;
+          else await tx.highlight.update({ where: { id: same.id }, data: { color } });
           same.color = color;
         }
         ids.push(same.id);
         existing.push(true);
-        colors.push(same.color);
+        colorOf.set(same.id, same.color);
         continue;
       }
       // Its id made here, as a comment's quote anchor's is, so every new
@@ -204,11 +216,12 @@ export async function createHighlights(
       // the lists order by when one was made, then by id, and a call's
       // passages are listed in the order it gave them.
       const id = randomUUID();
-      fresh.push({ id, ownerId, createdById: actor.userId, note: item.note, color, createdAt: new Date(madeAt + fresh.length) });
+      const row = { id, ownerId, createdById: actor.userId, note: item.note, color, createdAt: new Date(madeAt + fresh.length) };
+      fresh.push(row);
       freshAnchors.push({ ...a, highlightId: id });
       ids.push(id);
       existing.push(false);
-      colors.push(color);
+      colorOf.set(id, color);
       // So a second item for the same passage in this call is answered by this one.
       if (matchable(a)) {
         candidates.push({
@@ -217,6 +230,7 @@ export async function createHighlights(
           target: targetOf(a)!,
           stamp: BigInt(a.ydocUpdateId!),
           existing: { from: a.anchorFrom!, to: a.anchorTo!, quotedText: a.quotedText ?? "", selector: parseSelector("DOC_RANGE", a.selector ?? null) },
+          pending: row,
         });
       }
     }
@@ -224,7 +238,7 @@ export async function createHighlights(
       await tx.highlight.createMany({ data: fresh });
       await tx.highlightAnchor.createMany({ data: freshAnchors });
     }
-    return { ids, existing, colors };
+    return { ids, existing, colors: ids.map((id) => colorOf.get(id) ?? null) };
   });
   return { ownerId, ...result };
 }

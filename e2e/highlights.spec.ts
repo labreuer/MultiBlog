@@ -412,3 +412,24 @@ test("over MCP: a note is highlighted by id or card, listed on its doc, and unhi
     await agent.dispose();
   }
 });
+
+test("over MCP: one call naming a passage twice makes one highlight, in the color the second gives it", async ({ request }) => {
+  const agent = await createAgent(request);
+  const doc = await createTestDoc({ authorEmail: ADMIN_EMAIL, visibility: "SHARED", bodyText: "The fox jumps over the dog." });
+  try {
+    const url = `/doc/${doc.slug}`;
+    const made = await agent.call("highlight", { on: url, highlights: [{ quote: "The fox" }, { quote: "The fox", color: "green" }] });
+    expect(made.isError, JSON.stringify(made.error)).toBe(false);
+    const [first, second] = made.result.highlights as { id: string; color?: string; existing?: boolean }[];
+    expect(second).toMatchObject({ id: first.id, existing: true, color: "green" });
+    expect(first).toMatchObject({ color: "green" });
+    expect(made.result.total).toBe(1);
+
+    expect(await getTestHighlights(doc.id)).toHaveLength(1);
+    const read = await agent.call("read", { url, include: ["highlights"] });
+    expect((read.result.highlights as { items: Record<string, unknown>[] }).items).toMatchObject([{ id: first.id, color: "green" }]);
+  } finally {
+    await deleteTestDoc(doc.id);
+    await agent.dispose();
+  }
+});
