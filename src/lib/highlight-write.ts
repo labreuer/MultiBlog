@@ -184,7 +184,6 @@ export async function createHighlights(
     // Each id's color once every item has had its say, so two items for one
     // passage both answer the color it ends with.
     const colorOf = new Map<string, string | null>();
-    const madeAt = Date.now();
     const fresh: Prisma.HighlightCreateManyInput[] = [];
     const freshAnchors: Prisma.HighlightAnchorCreateManyInput[] = [];
     for (const item of items) {
@@ -212,11 +211,11 @@ export async function createHighlights(
       }
       // Its id made here, as a comment's quote anchor's is, so every new
       // highlight and its anchor go in as two inserts, however many there are.
-      // A random id says nothing of order, so each takes its own millisecond:
-      // the lists order by when one was made, then by id, and a call's
-      // passages are listed in the order it gave them.
+      // Nothing stored says which of a call's passages came first: they are
+      // made at one moment and a random id has no order. A list that shows
+      // an order takes it from the text (`orderHighlights`).
       const id = randomUUID();
-      const row = { id, ownerId, createdById: actor.userId, note: item.note, color, createdAt: new Date(madeAt + fresh.length) };
+      const row = { id, ownerId, createdById: actor.userId, note: item.note, color };
       fresh.push(row);
       freshAnchors.push({ ...a, highlightId: id });
       ids.push(id);

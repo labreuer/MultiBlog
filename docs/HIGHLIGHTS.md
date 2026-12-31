@@ -92,9 +92,10 @@ invariant), with two front doors: the reading view's server actions
   `version` is optional, so without this a retry after the doc changed would be measured at
   a newer tail and double every passage. The candidates are one query of the owner's anchors
   with the items' words, and the new highlights and their anchors two inserts, with ids made
-  in `createHighlights` and a millisecond each so the lists keep the call's order. The check
-  and the insert sit under an advisory lock per owner and doc or note, so two concurrent
-  calls can't both miss.
+  in `createHighlights`. A call's new highlights are made at one moment and their ids are
+  random, so nothing stored says which came first: a list that shows an order takes it from
+  the text (`orderHighlights`). The check and the insert sit under an advisory lock per owner
+  and doc or note, so two concurrent calls can't both miss.
 - **Every other write is scoped to the owner by its `where`**: `removeHighlights`,
   `clearHighlights`, `setHighlightNote`. An id that isn't the owner's is passed over as
   one that doesn't exist.
@@ -257,8 +258,10 @@ heading's, say, and names the doc. A note's passage is matched in its settled bo
 `read` takes `include: ["highlights"]` on a doc: the person's highlights there, whole rather
 than paged, each with its `id`, quote, note, `color` (absent for the yellow), who made it when
 that wasn't the person, and where it sits in the doc as read (its blocks and heading, or
-`lost`), placed by the links reader's `placeDocPart`. One in a note carries the note's id as
-`in`, and no blocks. On a PDF it is refused.
+`lost`), placed as the links reader places a doc part (`docPartRange`, `placeDocRange`). One
+in a note carries the note's id as `in`, and no blocks. They come in the text's order, by the
+rule the byline's list uses (`orderHighlights`): the doc's own, then each note's, the notes
+oldest first, and the lost ones last. On a PDF it is refused.
 
 `unhighlight` and not `remove_highlight`, because a listed name is at most 21 characters
 (MCP.md §21, "The names"), and it pairs with `tag`/`untag`. Neither tool forces a prompt: a

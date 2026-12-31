@@ -23,16 +23,18 @@ import { pdfLabels } from "./pdf-meta";
 
 type Where = { blocks?: string; heading?: string; lost?: true };
 
-/** Where a doc part resolves in the doc as read: its blocks and heading, or `lost` with its stored quote kept. */
-export function placeDocPart(
-  state: DocState,
-  part: { from: number | null; to: number | null; quotedText: string; selector: AnchoredLinkPart["selector"] },
-): Where {
+type DocPart = { from: number | null; to: number | null; quotedText: string; selector: AnchoredLinkPart["selector"] };
+
+/** The range a doc part's passage has in the doc as read, or null when it isn't there. */
+export function docPartRange(state: DocState, part: DocPart): { from: number; to: number } | null {
   const chips = part.selector?.kind === "DOC_RANGE" ? part.selector.selector.chips : undefined;
-  const range =
-    part.from !== null && part.to !== null && part.quotedText
-      ? resolveAnchorInDoc(state.node, part.from, part.to, part.quotedText, undefined, chips)
-      : null;
+  return part.from !== null && part.to !== null && part.quotedText
+    ? resolveAnchorInDoc(state.node, part.from, part.to, part.quotedText, undefined, chips)
+    : null;
+}
+
+/** A range of the doc as read, as its blocks and heading; `lost` for none, or for one in no block. */
+export function placeDocRange(state: DocState, range: { from: number; to: number } | null): Where {
   if (!range) return { lost: true };
   const at = blocksOfRange(state.blocks, range.from, range.to);
   if (!at) return { lost: true };
@@ -41,6 +43,11 @@ export function placeDocPart(
     blocks: at.from === at.to ? String(at.from) : `${at.from}-${at.to}`,
     ...(heading && heading.number !== at.from ? { heading: heading.heading!.text } : {}),
   };
+}
+
+/** Where a doc part resolves in the doc as read: its blocks and heading, or `lost` with its stored quote kept. */
+function placeDocPart(state: DocState, part: DocPart): Where {
+  return placeDocRange(state, docPartRange(state, part));
 }
 
 function quoteOf(part: AnchoredLinkPart | { quotedText: string; selector: AnchoredLinkPart["selector"] }, clipTo?: number) {

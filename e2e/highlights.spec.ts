@@ -484,19 +484,21 @@ test("over MCP: a note is highlighted by id or card, listed on its doc, and unhi
     expect(made.isError, JSON.stringify(made.error)).toBe(false);
     expect(made.result).toMatchObject({ on: url, in: id, total: 2 });
     const [first] = made.result.highlights as { id: string }[];
-    await agent.call("highlight", { on: url, highlights: [{ quote: "The fox" }] });
+    await agent.call("highlight", { on: url, highlights: [{ quote: "the dog" }] });
 
     // By its card, and again: the highlight already there.
     const thread = await agent.call("read", { url: id });
     const again = await agent.call("highlight", { on: String(thread.result.card), highlights: [{ quote: "zebrafish" }] });
     expect(again.result).toMatchObject({ in: id, total: 2, highlights: [{ id: first.id, existing: true }] });
     // A fragment that is no card's still names the doc.
-    const heading = await agent.call("highlight", { on: `${url}#a-heading`, highlights: [{ quote: "the dog" }] });
+    const heading = await agent.call("highlight", { on: `${url}#a-heading`, highlights: [{ quote: "The fox" }] });
     expect(heading.result.in).toBeUndefined();
 
     const read = await agent.call("read", { url, include: ["highlights"] });
     const { total, items } = read.result.highlights as { total: number; items: Record<string, unknown>[] };
     expect(total).toBe(4);
+    // In the text's order, the doc's own before a note's, whatever order they were made in.
+    expect(items.map((h) => h.quote)).toEqual(["The fox", "the dog", "zebrafish", "narwhal"]);
     const inNote = items.find((h) => h.id === first.id)!;
     expect(inNote).toMatchObject({ quote: "zebrafish", note: "Which one?", in: id });
     expect(inNote.lost).toBeUndefined();
