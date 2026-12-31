@@ -1,6 +1,5 @@
 import { prisma } from "@/lib/prisma";
 import { ApiError, invalid } from "@/lib/api/errors";
-import { readableAnnotationsWhere } from "@/lib/annotation-authz";
 import { hasQuote } from "@/lib/quote-resolve";
 import { ydocRangeAnchorColumns } from "@/lib/anchors/capture";
 import { resolveAnchorInDoc } from "@/lib/anchors";
@@ -8,6 +7,7 @@ import {
   assertMayHighlightNote,
   clearHighlights,
   createHighlights,
+  findHighlightableNote,
   highlightColorOf,
   highlightNoteOf,
   highlightScopeWhere,
@@ -48,22 +48,19 @@ type Target = { doc: ResolvedDoc; noteId: string | null };
  */
 async function highlightTarget(ctx: McpContext, on: string): Promise<Target> {
   const parsed = await parseDocRef(on, ctx.actor);
-  let noteId: string | null = null;
   if (parsed.kind === "id") {
     // One the actor can't read is looked for as a doc, and so answered as an
     // id naming nothing is.
-    const readable = readableAnnotationsWhere(ctx.actor.userId, ctx.actor.role);
-    noteId = readable
-      ? ((await prisma.annotation.findFirst({ where: { AND: [readable, { id: parsed.id }] }, select: { id: true } }))?.id ?? null)
-      : null;
+    const note = await findHighlightableNote(ctx.actor, parsed.id);
+    if (note) return { doc: await readableDocByParam(ctx.actor, note.docId), noteId: parsed.id };
   } else if (parsed.kind === "doc" && parsed.fragment) {
     const doc = await readableDocByParam(ctx.actor, parsed.param);
-    noteId = await annotationByFragment({ docId: doc.id }, parsed.fragment);
-    if (noteId === null) return { doc, noteId };
+    // A card found is on this doc, so its note's gate is all that is left to ask.
+    const noteId = await annotationByFragment({ docId: doc.id }, parsed.fragment);
+    if (noteId !== null) await assertMayHighlightNote(ctx.actor, noteId);
+    return { doc, noteId };
   }
-  if (noteId === null) return { doc: await readableDoc(ctx.actor, on), noteId };
-  const { docId } = await assertMayHighlightNote(ctx.actor, noteId);
-  return { doc: await readableDocByParam(ctx.actor, docId), noteId };
+  return { doc: await readableDoc(ctx.actor, on), noteId: null };
 }
 
 function scopeOf({ doc, noteId }: Target): HighlightScope {

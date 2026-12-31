@@ -100,6 +100,11 @@ export async function readableDocByParam(actor: Actor, param: string): Promise<R
     const moved = await resolveDocSlugHistory(param);
     doc = moved ? await resolveDocParam(moved.id, DOC_SELECT) : null;
   }
+  return readableDocRow(actor, doc);
+}
+
+/** The gate on a doc's row, read with `DOC_SELECT`: live and readable by the actor, or `not_found`. */
+async function readableDocRow(actor: Actor, doc: (ResolvedDoc & { deletedByUserId: string | null }) | null): Promise<ResolvedDoc> {
   if (!doc || doc.deletedByUserId !== null || !(await canUserReadDoc(actor.userId, actor.role, doc))) {
     throw notFound("That doc");
   }
@@ -218,8 +223,9 @@ export async function readableContainer(actor: Actor, ref: string): Promise<Reso
     case "file":
       return { kind: "file", file: await readableFileBySlug(actor, parsed.slug, parsed.version) };
     case "id": {
-      const doc = await prisma.doc.findUnique({ where: { id: parsed.id }, select: { id: true } });
-      if (doc) return { kind: "doc", doc: await readableDocByParam(actor, parsed.id) };
+      // The soft-delete client: a deleted doc's id goes on to be tried as a file.
+      const doc = await prisma.doc.findUnique({ where: { id: parsed.id }, select: DOC_SELECT });
+      if (doc) return { kind: "doc", doc: await readableDocRow(actor, doc) };
       return { kind: "file", file: await readableFileBySlug(actor, parsed.id) };
     }
     default:

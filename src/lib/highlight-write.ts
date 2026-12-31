@@ -49,6 +49,17 @@ export async function assertMayHighlightDoc(actor: Actor, docId: string): Promis
  * refused in words. Answers the note's doc.
  */
 export async function assertMayHighlightNote(actor: Actor, noteId: string): Promise<{ docId: string }> {
+  const note = await findHighlightableNote(actor, noteId);
+  if (!note) throw notFound("That annotation");
+  return note;
+}
+
+/**
+ * `assertMayHighlightNote`, answering null where that says the note isn't
+ * found, and refusing alike otherwise: for a caller whose id may name
+ * something else instead (MCP's `on`, a doc).
+ */
+export async function findHighlightableNote(actor: Actor, noteId: string): Promise<{ docId: string } | null> {
   const readable = readableAnnotationsWhere(actor.userId, actor.role);
   const note = readable
     ? await prisma.annotation.findFirst({
@@ -56,7 +67,7 @@ export async function assertMayHighlightNote(actor: Actor, noteId: string): Prom
         select: { docId: true, deletedByUserId: true },
       })
     : null;
-  if (!note) throw notFound("That annotation");
+  if (!note) return null;
   if (note.docId === null) throw invalid("Highlights are on docs and the notes on them; a PDF and its notes have none.");
   if (note.deletedByUserId !== null) throw invalid("That annotation has been deleted.");
   return { docId: note.docId };
