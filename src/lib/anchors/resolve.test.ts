@@ -71,8 +71,9 @@ test("out-of-range offsets don't throw, they fall through to the search", () => 
 
 // The `near` tier: a hit inside the window is *more* trustworthy than a
 // globally unique match, because it is the occurrence nearest where this
-// anchor already was. Without it, a reading view re-resolving every anchor on
-// every remote keystroke pays a full O(document × quote) scan each time.
+// anchor already was. It is also the cheap step: a reading view re-resolves
+// every anchor on every remote keystroke, and a narrow window is read without
+// flattening the document.
 test("the near window disambiguates what a global scan could not", () => {
   const twice = docOf(`x ${QUOTE} y`, `z ${QUOTE} w`);
   const first = 3;
@@ -92,6 +93,24 @@ test("a near window that is itself ambiguous defers to the global rule", () => {
   // which two occurrences fail. Still null, not the closer of the two.
   const twice = docOf(`x ${QUOTE} y`, `z ${QUOTE} w`);
   assert.equal(resolveAnchorInDoc(twice, 999, 1010, QUOTE, { pos: 3, radius: 500 }), null);
+});
+
+test("a window too wide to read position by position answers as a narrow one does", () => {
+  // Three copies, each some 4,000 positions from the next. A window that
+  // holds one of them is that one; a window that holds them all is ambiguous,
+  // and so is the document.
+  const filler = Array.from({ length: 50 }, (_, i) => `Paragraph ${i} of the filler, long enough to put real distance between the copies.`);
+  const doc = docOf(`x ${QUOTE} y`, ...filler, `z ${QUOTE} w`, ...filler, `v ${QUOTE} u`);
+  const copies: number[] = [];
+  for (let from = 0; from + QUOTE.length <= doc.content.size; from++) {
+    if (doc.textBetween(from, from + QUOTE.length, " ") === QUOTE) copies.push(from);
+  }
+  assert.equal(copies.length, 3);
+  assert.ok(copies[1] - copies[0] > 3_000 && copies[2] - copies[1] > 3_000);
+  for (const copy of copies) {
+    assert.deepEqual(resolveAnchorInDoc(doc, 1, 2, QUOTE, { pos: copy + 900, radius: 2_500 }), { from: copy, to: copy + QUOTE.length });
+  }
+  assert.equal(resolveAnchorInDoc(doc, 1, 2, QUOTE, { pos: copies[1], radius: 6_000 }), null);
 });
 
 // COLLAB.md §3's block-boundary gap: a quote spanning a paragraph break

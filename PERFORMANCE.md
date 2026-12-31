@@ -558,3 +558,31 @@ answer through the `referenceCitedBy` server action once the reader is signed in
 - **When to do it:** measure first, on a deployed instance with a citation of 3 works and one of
   20, time to the last island's answer. Most citations name two to four works, so it may never
   be worth doing; this entry exists so the per-work calls are a choice, not an oversight.
+
+## 2026-12-31 — Finding a passage in a whole doc: reading every window vs. the flattened text
+
+**Measured elsewhere than the rest of this file:** an AMD Ryzen 9 9950X (16 cores / 32 threads),
+Linux, in Node 24 with no browser, so these are the search alone, with no decorations or layout.
+
+`findQuoteOccurrences` (`src/lib/quote-occurrences.ts`) is what an anchor falls to when its
+offsets and the window around them miss. Reading every window calls `textBetween` once per
+position, and each call walks the doc's top-level blocks from the start, so the cost grows with
+positions × blocks. Reading only the windows the flattened text names costs one flattening per
+doc node and a string search per quote.
+
+| | every window | flattened text |
+| --- | --- | --- |
+| One anchor, 44,000 positions (synthetic, 200 paragraphs) | 24 ms | 0.1–0.6 ms |
+| One anchor, 133,000 positions (600 paragraphs) | 228 ms | 0.1–0.6 ms |
+| One anchor, 333,000 positions (1,500 paragraphs) | 1.3 s | 0.1–0.6 ms |
+| 25 notes of a real doc (123,306 positions, 166 top-level blocks), every one moved | 1,612 ms | 5–10 ms |
+| The same 25, each quote in the doc nowhere | 3,057 ms | 1 ms |
+
+- **The flattening** of that real doc takes about 1 ms and is cached on the node, so every
+  anchor resolved against one version of a doc shares it. A content change makes a new node.
+- **One window read** in the middle of that doc is about 0.6 µs, which is where
+  `resolveAnchorInDoc`'s `WIDE_WINDOW` (2,048 start positions) comes from: a window that wide
+  costs what the flattening does.
+- **Six versions of that doc shown in turn, as the scrub bar shows them** (replayed through the
+  plugin's two passes, on versions cut from the doc): 405 ms in all with its own notes and
+  1,410 ms with 25 passages spread evenly, against 8 ms and 14 ms.

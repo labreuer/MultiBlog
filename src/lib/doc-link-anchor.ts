@@ -127,12 +127,12 @@ export type DocLinkInput = StoredDocLink & {
   overrideColor: string | null;
 };
 
-// Memoized on (doc identity, links identity) — not an optimization but load-
-// bearing (§14d step 3): the read column calls setContent, and therefore
-// this, on every incoming remote update, and findQuoteOccurrences is
-// O(doc size × text length) with no index. A factory rather than a module
-// singleton, so each column (each with its own doc) gets its own cache
-// slot instead of two columns thrashing one shared one.
+// Memoized on (doc identity, links identity) (§14d step 3): the read column
+// calls setContent, and therefore this, on every incoming remote update, and
+// a link whose offsets have drifted costs a search of the whole doc each
+// time it is resolved. A factory rather than a module singleton, so each
+// column (each with its own doc) gets its own cache slot instead of two
+// columns thrashing one shared one.
 export function createDocLinkResolver() {
   let lastDoc: PMNode | null = null;
   let lastLinks: StoredDocLink[] | null = null;

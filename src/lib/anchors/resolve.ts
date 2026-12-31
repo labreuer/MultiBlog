@@ -50,18 +50,16 @@ export type { AnchorRange } from "./types";
 // tightened to the narrowest range with the same text, and duplicates are
 // dropped, before the exactly-one rule counts them.
 //
-// `near` is the middle step, and exists for one reason: without it this is
-// unusable on a live surface. A full scan is O(document × quote) with a
-// `textBetween` call per position, and a reading view re-resolves every
-// anchor on every remote keystroke — so a 20k-character doc with twenty
-// annotations would pay tens of thousands of `textBetween` calls per
-// keystroke somebody else types. When the caller knows roughly where the
-// text was a moment ago it says so, and the search starts as a window around
+// `near` is the middle step. When the caller knows roughly where the text
+// was a moment ago it says so, and the search starts as a window around
 // that. A hit inside the window is *more* trustworthy than a globally unique
 // match, not less — it is the occurrence nearest where this anchor already
 // was — so this strengthens tracking rather than trading it away, and the
 // global exactly-one rule is still the fallback when the window comes up
-// empty or ambiguous.
+// empty or ambiguous. It is also what a reading view can afford for every
+// anchor on every remote keystroke: a few dozen `textBetween` calls each,
+// where the whole document's search first flattens the document that
+// keystroke made (quote-occurrences.ts).
 //
 // **Entity chips** (docs/ENTITY_CHIPS.md, step 1, item 11). Every chip reads
 // U+FFFC in a quote, so the text alone can't tell a passage naming Ada from
@@ -196,6 +194,11 @@ function distinctMatches(node: PMNode, quotedText: string, matches: AnchorRange[
 // that one: it is shared with server/ydoc-hooks.ts, where there is no "where
 // was it a moment ago" to hint with, and a windowing option nothing on that
 // path can supply would read as if there were.
+//
+// A narrow window is read position by position, which for the window a
+// keystroke leaves costs less than flattening the document it made. A wide
+// one (the scrub bar moved far, a long paste) is the whole document's search
+// with the window applied to its answer.
 function findQuoteOccurrencesNear(
   node: PMNode,
   quotedText: string,
@@ -206,6 +209,9 @@ function findQuoteOccurrencesNear(
   const size = node.content.size;
   const first = Math.max(0, pos - radius);
   const last = Math.min(size - width, pos + radius);
+  if (last - first > WIDE_WINDOW) {
+    return findQuoteOccurrences(node, quotedText, width).filter((match) => match.from >= first && match.from <= last);
+  }
   const found: AnchorRange[] = [];
   for (let from = first; from <= last; from++) {
     if (node.textBetween(from, from + width, " ") === quotedText) {
@@ -214,3 +220,6 @@ function findQuoteOccurrencesNear(
   }
   return found;
 }
+
+/** Start positions past which a window costs more to read than a document does to flatten: about 1ms either way at 120,000 characters. */
+const WIDE_WINDOW = 2048;

@@ -1650,11 +1650,11 @@ stored offsets if they still read as `mark.text` (O(1), the common case) → oth
 `findQuoteOccurrences` with `before`/`after` as the tie-break → memoize on
 `(doc identity, links identity)`.
 
-Step 3 is not an optimization, it is load-bearing. The read column calls `setContent` on *every*
-incoming ydoc update — every remote keystroke — and `findQuoteOccurrences` is O(doc × text) with no
-index. Two docs and fifty links without memoization plus step 1's early-out is a full scan per link
-per keystroke. Neither annotations nor quotes ever hit this shape: both re-find at most once, on
-submit. Wrap the resolve in `perfMeasure` (`src/lib/perf-monitor.ts`), same as the author-highlight
+Step 3 keeps a push that changed neither the doc nor the links from resolving anything. The read
+column calls `setContent` on *every* incoming ydoc update — every remote keystroke — and a link
+past step 1's early-out costs a `findQuoteOccurrences` search of the whole doc at each one
+(docs/COLLAB.md §4, "What `findQuoteOccurrences` does"). Neither annotations nor quotes ever hit
+this shape: both re-find at most once, on submit. Wrap the resolve in `perfMeasure` (`src/lib/perf-monitor.ts`), same as the author-highlight
 walk, so the cost is measurable rather than inferred.
 
 **Persistence of corrected offsets happens only from a column in write mode.** *(Not built — see

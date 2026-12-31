@@ -559,10 +559,9 @@ document rather than the remark.
 - **No `/doc/[slug]/live-history` route**: the embedded scrub bar covers it ("The reading
   view").
 - **The annotation-mark endpoint's fallback search** (`findQuoteOccurrences`,
-  `server/ydoc-hooks.ts`) is a plain `O(document × quote)` scan rather than a
-  position-mapped walk — correctness by construction over a fallback that only runs when
-  the primary offsets already missed, at the cost of not matching a quote across a block
-  boundary.
+  `server/ydoc-hooks.ts`) verifies every range it returns with `textBetween` rather than
+  mapping a string match back to positions — correctness by construction over a fallback
+  that only runs when the primary offsets already missed (docs/COLLAB.md §4).
 - **`annotation.user_id` is `ON DELETE RESTRICT`.** Users are only ever soft-deleted, so it
   is inert in production; the test cleanup removes a user's annotations first.
 

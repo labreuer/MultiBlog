@@ -192,7 +192,8 @@ so replay to `ydocUpdateId` and `textBetween(anchorFrom, anchorTo)` is `quotedTe
 construction, forever, and nothing a client says is stored verbatim. `resolveAnchorInDoc`
 (`src/lib/annotation-anchors.ts`) is that verify-then-re-find step, shared with the mark
 endpoint's `handleApplyAnnotationMark` so the two mechanisms cannot disagree about what "this
-quote is still here" means; its fallback search is `findQuoteOccurrences`, a plain scan that
+quote is still here" means; its fallback search is `findQuoteOccurrences`, which reads its
+candidates off the document's flattened text, verifies each with `textBetween`, and
 matches a quote spanning a block boundary only when told the width in positions to look for,
 which `resolveAnchorInDoc` takes from the range it was given.
 

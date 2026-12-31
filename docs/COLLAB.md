@@ -376,9 +376,9 @@ selection spanned. `v` exists because this is the one column whose shape changes
    **unanchored**.
 3. Memoize on `(doc identity, links identity)`.
 
-Step 3 is load-bearing, not an optimization: the read column calls `setContent` on every
-incoming update — every remote keystroke — and `findQuoteOccurrences` is O(doc × text) with no
-index. Fifty links across two docs without memoization is a full scan per link per keystroke.
+Step 3 keeps a push that changed neither the doc nor the links from resolving anything: the
+read column calls `setContent` on every incoming update — every remote keystroke — and a link
+whose offsets have drifted costs a `findQuoteOccurrences` search of the whole doc at each one.
 Neither annotations nor post comments ever hit this shape; both re-find at most once, on submit.
 
 **A selection spanning more than one block skips step 2 entirely** (`mark.blocks > 1`) and
@@ -455,6 +455,22 @@ not the algorithm but what depends on its output.
 **What it is.** `Y.RelativePosition` names a specific CRDT item — which client inserted this run
 of characters, at what clock — plus an association, instead of an integer. Yjs item ids are
 permanent and the sequence is a total order over items, so the reference never needs remapping:
+### What `findQuoteOccurrences` does
+
+It flattens too, and rests nothing on the flattening. The flat text is `textBetween`'s own
+output for the whole document, so no separator rule is written a second time, and its only use
+is to say *where to look*: a window whose text is the quote lies within the quote's width of
+one of the quote's occurrences in that string, so only those windows are read. Each is read
+with `textBetween` and compared with the quote, exactly as a scan of every window reads it, and
+the ranges returned are the ones that passed. A flattening mistake could cost a missed
+candidate, never a range naming other text, and the search falls back to reading every window
+where it has no flat text to go by (`src/lib/quote-occurrences.ts`).
+`quote-occurrences.test.ts` holds it to the scan's answer for every range of its documents.
+
+The flat text is cached per document node, so the anchors of one document share it; reading
+every window costs a walk from the document's start for each position, which is quadratic in
+the document's blocks.
+
 
 - **Insert before it** — same item, different computed index; the index is recomputed on read
   via `relativePositionToAbsolutePosition`. Nothing to map.
@@ -897,8 +913,8 @@ the first or second candidate. Nothing at read time.
 | 1. Post comments | Columns, vs. an immutable snapshot | Yes (remapped on publish) | Detaches | No | Yes | Zero at read; one diff per publish |
 | 2. Doc annotations (editor) | Mark in the ydoc | Yes (it *is* the content) | Yes | Yes, to apply | Yes | Zero |
 | 2b. Doc annotations (reading) | Columns + a version stamp | Yes (mapped, or re-found nearby) | Detaches | **No** | Yes | O(1) typical; windowed search on a remote update |
-| 3. Doc links | JSON column | Only via text search | Unanchors | No | Yes | O(doc × text), memoized |
-| 4. Pending selection | Client memory | Only if text is globally unique | No | No | No (seconds) | O(doc × text) per update |
+| 3. Doc links | JSON column | Only via text search | Unanchors | No | Yes | One flattening of the doc, memoized |
+| 4. Pending selection | Client memory | Only if text is globally unique | No | No | No (seconds) | One flattening of the doc per update that moved it |
 | 5. Relative positions | CRDT item id | Yes | Yes | Yes (needs a binding) | Only with `gc: false` | O(1)-ish |
 | 6. Awareness anchors | Awareness channel | Yes | Yes | Yes | No, by design | O(1)-ish |
 | 7. Scrub-state anchor | Columns + a version stamp | Yes | Yes | Yes (materialize) | Yes | Materialize + diff |
