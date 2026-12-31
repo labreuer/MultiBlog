@@ -586,3 +586,6 @@ doc node and a string search per quote.
 - **Six versions of that doc shown in turn, as the scrub bar shows them** (replayed through the
   plugin's two passes, on versions cut from the doc): 405 ms in all with its own notes and
   1,410 ms with 25 passages spread evenly, against 8 ms and 14 ms.
+- **Not measured:** a doc editor's keystroke with a detached anchor being looked for again.
+  It is the reason `AnnotationHighlight`'s `retryDetached` is off there and on in the reading
+  view (docs/COLLAB.md §2b); "Editing latency" above is how to take it.

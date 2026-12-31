@@ -9,6 +9,7 @@ import {
   selectTextInAnnotation,
   selectTextInBody,
   waitForDocCollabReady,
+  QUOTED_BODY,
   QUOTED_TEXT,
   QUOTE_FROM,
   QUOTE_TO,
@@ -445,6 +446,73 @@ test.describe("highlights in a doc", () => {
     await page.waitForTimeout(700);
     await washInDoc(page).click();
     await expect(popover(page)).toBeVisible();
+  });
+
+  // docs/HIGHLIGHTS.md, "Across a scrub". Three versions: the passage, none of
+  // it, and the passage again under a new paragraph. The version without it
+  // detaches a highlight and a note alike, and each version shown after it
+  // has to find them again, from either side and back at the live end.
+  test("a highlight and a note that a scrubbed-to version lacks are painted again at the next that has their passage", async ({
+    page,
+    sharedDoc,
+  }) => {
+    const para = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
+    const GONE = "E2E nothing of that sentence is here.";
+    const ABOVE = "E2E a new opening paragraph.";
+    await createTestAnnotation({ docId: sharedDoc.id, authorEmail: ADMIN_EMAIL, bodyText: "E2E a note on the fox.", anchor });
+    await setTestDocBody({ docId: sharedDoc.id, content: [para(GONE)] });
+    await setTestDocBody({ docId: sharedDoc.id, content: [para(ABOVE), para(QUOTED_BODY)] });
+
+    await page.goto(`/doc/${sharedDoc.slug}`);
+    await highlightInDoc(page, QUOTED_TEXT);
+    const noted = docBody(page).locator("[data-annotation-ids]");
+    await expect(noted).toHaveText(QUOTED_TEXT);
+
+    const bar = page.getByLabel("Scrub through this doc's edit history");
+    // The bar is inert until touched; focusing it is what fetches the log.
+    await bar.focus();
+    await expect.poll(() => bar.getAttribute("max"), { timeout: 15_000 }).toBe("2");
+    /** A range input ignores fill()/click, per docs/BROWSER_PANE.md's recipe. */
+    const scrubTo = (value: number) =>
+      bar.evaluate((el, v) => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+        setter.call(el, String(v));
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }, value);
+    const lost = async () => {
+      await expect(docBody(page)).toHaveText(GONE);
+      await expect(washInDoc(page)).toHaveCount(0);
+      await expect(noted).toHaveCount(0);
+    };
+    const found = async () => {
+      await expect(washInDoc(page)).toHaveText(QUOTED_TEXT);
+      await expect(noted).toHaveText(QUOTED_TEXT);
+    };
+
+    await scrubTo(1);
+    await lost();
+    // Back to the first version, where the passage stands at other offsets
+    // than the highlight was made at.
+    await scrubTo(0);
+    await expect(docBody(page)).toHaveText(QUOTED_BODY);
+    await found();
+    await scrubTo(1);
+    await lost();
+    await scrubTo(2);
+    await expect(docBody(page)).toContainText(ABOVE);
+    await found();
+
+    // And from the version without it straight to the live end, where the
+    // list has it placed and not lost.
+    await scrubTo(1);
+    await lost();
+    await page.getByRole("button", { name: /Switch to live view/ }).click();
+    await expect(docBody(page)).toContainText(ABOVE);
+    await found();
+    await menu(page).click();
+    await expect(page.getByText(QUOTED_TEXT, { exact: true }).last()).toBeVisible();
+    await expect(page.getByText(/Passage not found/)).toHaveCount(0);
   });
 });
 

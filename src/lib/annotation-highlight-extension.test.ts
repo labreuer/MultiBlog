@@ -18,8 +18,8 @@ import {
 // and an anchor push re-resolves the whole list — so starting from the wrong
 // range is what detached a multi-block annotation with nothing edited at all.
 
-function plugin(anchors: AnnotationAnchorInput[]): Plugin {
-  const configured = AnnotationHighlight.configure({ anchors });
+function plugin(anchors: AnnotationAnchorInput[], retryDetached = false): Plugin {
+  const configured = AnnotationHighlight.configure({ anchors, retryDetached });
   // addProseMirrorPlugins reads only `this.options`.
   const make = configured.config.addProseMirrorPlugins as unknown as (this: { options: unknown }) => Plugin[];
   return make.call({ options: configured.options })[0];
@@ -107,32 +107,66 @@ test("an anchor push starts from the tracked range, not the stored one", () => {
 });
 
 // docs/HIGHLIGHTS.md, "Across a scrub": the scrub bar moves the reading view
-// through versions with content pushes, and on a doc a detached anchor is not
-// retried on one. These pin the two facts DocReadingBody's re-push rests on:
-// a content push alone leaves it detached, and a push of the same list finds it.
-test("a doc's highlight one version detached is found again by a push of the same list, not by content alone", () => {
-  const withPassage = docOf(para("The fox jumps over the dog."));
-  const without = docOf(para("Nothing here but cats."));
-  const at = (doc: PMNode) => {
-    const text = doc.textContent;
-    const from = text.indexOf("fox jumps") + 1; // a paragraph opens at position 1
-    return { from, to: from + "fox jumps".length };
-  };
-  const highlight: AnnotationAnchorInput = { id: "h1", ...at(withPassage), quotedText: "fox jumps", kind: "highlight" };
-  const note: AnnotationAnchorInput = { id: "n1", ...at(withPassage), quotedText: "fox jumps" };
-  const start = EditorState.create({ doc: withPassage, plugins: [plugin([highlight, note])] });
+// through versions with content pushes, and one version can hold none of a
+// passage the next has. The reading view looks again for a detached anchor at
+// every content push (`retryDetached`); the doc editor waits for an anchor push.
+
+const FOX = "The fox jumps over the dog.";
+// "fox jumps" in a paragraph that is the document's `index`th block, each block FOX.
+function foxAt(index: number) {
+  const from = index * (FOX.length + 2) + FOX.indexOf("fox jumps") + 1; // a paragraph opens one position in
+  return { from, to: from + "fox jumps".length, quotedText: "fox jumps" };
+}
+
+function scrubbedAway(retryDetached: boolean) {
+  const highlight: AnnotationAnchorInput = { id: "h1", ...foxAt(0), kind: "highlight" };
+  const note: AnnotationAnchorInput = { id: "n1", ...foxAt(0) };
+  const start = EditorState.create({ doc: docOf(para(FOX)), plugins: [plugin([highlight, note], retryDetached)] });
   // Only highlights are reported, and a placed one by where it starts.
   assert.deepEqual(getHighlightPlaces(start), new Map([["h1", highlight.from]]));
 
   // Scrubbed to a version without the passage: given, and lost.
-  const earlier = pushContent(start, without);
+  const earlier = pushContent(start, docOf(para("Nothing here but cats.")));
   assert.deepEqual(getHighlightPlaces(earlier), new Map([["h1", null]]));
+  assert.equal(getAnnotationAnchorRanges(earlier).get("n1"), undefined);
+  return { earlier, highlight, note };
+}
 
-  // On to a version that has it again: content alone leaves it detached...
-  const later = pushContent(earlier, docOf(para("The fox jumps over the dog.")));
+test("a reading view's anchor one version detached is found again at the next version that has it", () => {
+  const { earlier, highlight, note } = scrubbedAway(true);
+  // A version that still lacks it, then one that has it, lower down.
+  const still = pushContent(earlier, docOf(para("Nothing here but dogs.")));
+  assert.deepEqual(getHighlightPlaces(still), new Map([["h1", null]]));
+  const later = pushContent(still, docOf(para("A line above."), para(FOX)));
+  const shift = "A line above.".length + 2;
+  assert.deepEqual(getHighlightPlaces(later), new Map([["h1", highlight.from + shift]]));
+  assert.deepEqual(getAnnotationAnchorRanges(later).get("n1"), { from: note.from + shift, to: note.to + shift });
+});
+
+test("a doc editor's detached anchor is found again by a push of the same list, not by content alone", () => {
+  const { earlier, highlight, note } = scrubbedAway(false);
+  const later = pushContent(earlier, docOf(para(FOX)));
   assert.deepEqual(getHighlightPlaces(later), new Map([["h1", null]]));
-  // ...and the same list pushed again finds it.
   const repushed = later.apply(later.tr.setMeta(annotationHighlightKey, [highlight, note]));
   assert.deepEqual(getHighlightPlaces(repushed), new Map([["h1", highlight.from]]));
   assert.deepEqual(getAnnotationAnchorRanges(repushed).get("n1"), { from: note.from, to: note.to });
+});
+
+// The version an anchor was made on, reached from one where it sat elsewhere:
+// the passage is there twice, so no search from the tracked range can choose,
+// and only the stored offsets say which. An anchor push starts a detached
+// anchor from them; so does the content push that detached it.
+test("a reading view's anchor the search can't follow is found by its stored columns in the same push", () => {
+  const twice = () => docOf(para(FOX), para(FOX));
+  const anchor: AnnotationAnchorInput = { id: "a1", ...foxAt(1) };
+  for (const retryDetached of [true, false]) {
+    const start = EditorState.create({ doc: twice(), plugins: [plugin([anchor], retryDetached)] });
+    // A version with the passage once, where neither copy was: followed there.
+    const once = pushContent(start, docOf(para("xx"), para(FOX)));
+    const moved = foxAt(0).from + "xx".length + 2;
+    assert.deepEqual(getAnnotationAnchorRanges(once).get("a1"), { from: moved, to: moved + anchor.quotedText.length });
+    // Back to the version it was made on.
+    const back = pushContent(once, twice());
+    assert.deepEqual(getAnnotationAnchorRanges(back).get("a1"), retryDetached ? { from: anchor.from, to: anchor.to } : undefined);
+  }
 });

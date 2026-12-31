@@ -287,22 +287,27 @@ one place §2's "there is nothing to re-resolve, ever" is paid back in full. Ran
    updates in with `setContent`, so there is no usable mapping ([§4](#4-the-in-progress-selection--offsets-plus-a-re-resolve)'s
    trap) — but the text has barely moved, so a keystroke elsewhere costs a few dozen probes
    rather than a scan. A window hit is *more* trustworthy than a globally unique match: it is
-   the occurrence nearest where the anchor already was. Both this window and tier 3's scan are tried at the
+   the occurrence nearest where the anchor already was. Both this window and tier 3's search are tried at the
    range's own width in positions (`to - from`) as well as at the quote's length, starting from
    the *previous* range rather than the meaningless mapped one, so a quote spanning a block
    boundary follows any edit that leaves its own blocks alone. Before that (2026-09-22) every such
    anchor detached on the first post-sync `setContent` of an *unchanged* doc. This is still
    `textBetween` verifying a candidate, not §4's rejected separator re-implementation.
-3. **A full scan, once.** Failing that the anchor is detached and is not rescanned on later
-   transactions — that would be O(document × quote) per keystroke forever, for the annotation
-   least likely to repay it. Detachment is re-evaluated on the next anchor push, the doc-side
-   equivalent of §1 re-testing a `DETACHED` thread at the next publish rather than continuously.
+3. **The whole document.** Failing that the anchor is detached. The doc editor leaves it so
+   until the next anchor push, the doc-side equivalent of §1 re-testing a `DETACHED` thread at
+   the next publish rather than continuously. A doc's reading view and a note's body set
+   `retryDetached`, and there every later content change looks for it again from its stored
+   columns, as that push would, beginning with the change that detached it: the scrub bar shows
+   each version by a content change, and a passage one version lacks is in the next.
    A push starts each anchor still attached from where it is tracked, not from its stored
    columns, which describe the stamped state and not the live one.
 
-Without tier 2 this would be the first per-keystroke full scan on a reading surface. Doc links
-([§3](#3-doc-links--an-external-blob-repaired-by-search)) pay that cost and memoize on document
-identity — worthless here, since every remote update *is* a new document.
+Tier 2 is what keeps a remote keystroke from costing a search of the whole document for every
+anchor. That search flattens the document once ([§4](#what-findquoteoccurrences-does)) and a
+remote update *is* a new document, so the flattening is per update: about a millisecond at
+120,000 characters (PERFORMANCE.md, 2026-12-31), paid in a reading view only while an anchor is
+detached. The editor's typing is unmeasured against it, which is why `retryDetached` is off
+there.
 
 **No repair writes from a reading view**, per §3's closing rule. The doc editor could
 legitimately persist a correction and does not yet; that is where §7's repair half belongs.
@@ -450,11 +455,6 @@ the position with text at all.
 [§9](#9-comment-quotations--text-search-into-an-immutable-target-verified). The difference is
 not the algorithm but what depends on its output.
 
-## 5. Yjs relative positions
-
-**What it is.** `Y.RelativePosition` names a specific CRDT item — which client inserted this run
-of characters, at what clock — plus an association, instead of an integer. Yjs item ids are
-permanent and the sequence is a total order over items, so the reference never needs remapping:
 ### What `findQuoteOccurrences` does
 
 It flattens too, and rests nothing on the flattening. The flat text is `textBetween`'s own
@@ -471,6 +471,11 @@ The flat text is cached per document node, so the anchors of one document share 
 every window costs a walk from the document's start for each position, which is quadratic in
 the document's blocks.
 
+## 5. Yjs relative positions
+
+**What it is.** `Y.RelativePosition` names a specific CRDT item — which client inserted this run
+of characters, at what clock — plus an association, instead of an integer. Yjs item ids are
+permanent and the sequence is a total order over items, so the reference never needs remapping:
 
 - **Insert before it** — same item, different computed index; the index is recomputed on read
   via `relativePositionToAbsolutePosition`. Nothing to map.
@@ -1120,7 +1125,7 @@ stays the cache's own checkpoint and nothing anchors off it: it can trail a Done
 flush writes content without an id and the debounce skips a body under edit.
 
 **Tier 3's sticky detachment was relaxed for bodies**, as the entry recommended, behind a
-`retryDetached` option that only `AnnotationBodyReader` sets. A reply now re-attaches live as
+`retryDetached` option, which `AnnotationBodyReader` sets. A reply now re-attaches live as
 its parent is edited back toward the words it quoted.
 
 **And §7's materialize half is built, for bodies only** — the upside that entry named last.

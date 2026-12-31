@@ -154,14 +154,8 @@ export default function DocReadingBody({
     highlightsRef.current = highlights;
   }, [highlights]);
   const scrubFrozenRef = useRef(scrubFrozen);
-  // Set while scrubbed, cleared by the first content push back at the live
-  // end, which re-pushes every anchor (below).
-  const repushAfterScrubRef = useRef(false);
-  // The anchor list that re-push sends, kept current below (`allAnchors`).
-  const allAnchorsRef = useRef<AnnotationAnchorInput[]>(annotationAnchors);
   useEffect(() => {
     scrubFrozenRef.current = scrubFrozen;
-    if (scrubFrozen) repushAfterScrubRef.current = true;
   }, [scrubFrozen]);
 
   // Configured once, from the server's first answer, so the first painted
@@ -176,7 +170,11 @@ export default function DocReadingBody({
       AnnotationClick.configure({ onHit: jumpToAnnotationEntry }),
       // After AnnotationClick, so a span that is both jumps to the card.
       HighlightClick,
-      AnnotationHighlight.configure({ anchors: initialAnchors }),
+      // `retryDetached`: each version the scrub bar shows is a content push,
+      // and an earlier one can hold none of a passage that is in the next, so
+      // an annotation, link part or highlight one version detached is looked
+      // for again at every later one, and at the live end after them.
+      AnnotationHighlight.configure({ anchors: initialAnchors, retryDetached: true }),
     ],
     [initialAnchors],
   );
@@ -211,19 +209,6 @@ export default function DocReadingBody({
     onLiveUpdate,
     onSelectionUpdate: selection.capture,
     onContentPushed: (liveEditor) => {
-      // Each version the scrub bar shows, and the live end after it: an
-      // earlier version can hold none of a passage that is in the next one,
-      // and a doc's detached anchor is never retried on a content push
-      // (annotation-highlight-extension.ts), so every annotation, link part
-      // and highlight one version detached would stay detached through every
-      // later one until the list next changed. A push of the same list is the
-      // retry that rule waits for. While scrubbed, a content push is a move of
-      // the bar (live changes are held), so this runs once per version shown,
-      // never per remote keystroke.
-      if (scrubFrozenRef.current || repushAfterScrubRef.current) {
-        if (!scrubFrozenRef.current) repushAfterScrubRef.current = false;
-        setAnnotationAnchors(liveEditor.view, allAnchorsRef.current);
-      }
       selection.reresolve(liveEditor);
       reportHighlightPositions(liveEditor, highlightsRef.current, scrubFrozenRef.current);
       // Content arrives here through setContent with `emitUpdate: false`, so
@@ -271,15 +256,9 @@ export default function DocReadingBody({
     ];
     return extra.length === 0 ? annotationAnchors : [...annotationAnchors, ...extra];
   }, [annotationAnchors, openParts, highlightList]);
-  useEffect(() => {
-    allAnchorsRef.current = allAnchors;
-  }, [allAnchors]);
 
   // Posting, deleting or replying re-renders this tree with a new anchor list
   // (router.refresh()); this is what gets it into the already-built editor.
-  // Also the only thing that gives a detached anchor another look — see
-  // annotation-highlight-extension.ts on why that isn't retried per
-  // keystroke.
   useEffect(() => {
     if (!editor) return;
     setAnnotationAnchors(editor.view, allAnchors);

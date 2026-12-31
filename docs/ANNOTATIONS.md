@@ -199,9 +199,11 @@ which `resolveAnchorInDoc` takes from the range it was given.
 
 **Resolution at read time** is `AnnotationHighlight` (`annotation-highlight-extension.ts`),
 three tiers per transaction: map the range through the transaction and verify against the
-quote; search a window sized by the document's size delta; one full `findQuoteOccurrences`
-scan, after which a miss stays detached until the next anchor push rather than costing a scan
-per keystroke. A quote
+quote; search a window sized by the document's size delta; search the whole document with
+`findQuoteOccurrences`, after which a miss is detached. The doc editor leaves it so until the
+next anchor push. A doc's reading view and a note's body set `retryDetached`, and there every
+later content change looks for it again from its stored columns, as that push would, beginning
+with the change that detached it. A quote
 spanning a block boundary covers more positions than it has characters, so both searches also
 slide a window of the range's own *width* (`to - from`), which finds the passage anywhere for as
 long as its own blocks are unchanged; matches are tightened past edge block tokens and deduped
@@ -528,9 +530,9 @@ one per annotation, and take the reply stamps from the rows already in hand. `ed
 stamped on every edit, silent or not, and `/annotations` shows it.
 
 **Replies under a moving parent.** A reply's stored triple is resolved against the settled
-`proseJson` at render — the three tiers run once per load — with tier 3's sticky detachment
-relaxed for bodies (`retryDetached`): a body's reader changes content only when a new settled
-version arrives, never per keystroke, so a full scan per change is nothing at any length. A
+`proseJson` at render — the three tiers run once per load — and a body's reader sets
+`retryDetached`: its content changes only when a new settled version arrives, and a reply
+detached at one version is looked for again at each later one. A
 reply whose quote no longer resolves shows a "quoting an earlier version" link:
 `getQuotedParentVersion` materializes the parent body at the reply's own stamp — a snapshot
 mark, so a snapshot load with zero deltas — which is docs/COLLAB.md §7's materialize half,

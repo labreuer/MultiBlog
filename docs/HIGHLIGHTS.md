@@ -173,10 +173,9 @@ whose highlights these are, so nothing in it checks again (`TagChips`' stance). 
   is not yet placed, as are those of a body that hasn't reported, and sorts after its body's
   placed ones.
 - **Across a scrub.** One version may hold none of a passage the next has, so showing it
-  detaches that anchor, and a doc's detached anchor is never retried on a content push. Every
-  content push while scrubbed (one per version shown: live changes are held then), and the
-  first back at the live end, therefore pushes the anchor list again, which is the retry that
-  rule waits for. It covers annotations and link parts alike.
+  detaches that anchor. The reading view's plugin is configured with `retryDetached`, so every
+  content push, which each version shown is, looks for a detached anchor again from its stored
+  columns, as does the first back at the live end. It covers annotations and link parts alike.
 - **A throw is an inline message.** An action that throws (a lost connection, an expired
   session) inside an async transition would reach the nearest error boundary and replace the
   reading view, losing a note being written. So the context's `add` and `editNote`, and the

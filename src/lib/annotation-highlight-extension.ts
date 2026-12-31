@@ -102,9 +102,8 @@ export const annotationHighlightKey = new PluginKey<AnnotationHighlightState>("a
 
 /**
  * Replaces the anchor set — call whenever the server's annotation list
- * changes (a post, a delete, any `router.refresh()`). Also the *only* thing
- * that gives a detached anchor another chance to re-attach; see the note on
- * `apply` below for why that isn't attempted per keystroke.
+ * changes (a post, a delete, any `router.refresh()`). On a surface without
+ * `retryDetached`, also the only thing that looks again for a detached anchor.
  */
 export function setAnnotationAnchors(view: EditorView, anchors: AnnotationAnchorInput[]): void {
   view.dispatch(view.state.tr.setMeta(annotationHighlightKey, anchors));
@@ -307,14 +306,15 @@ function resolveAll(anchors: AnnotationAnchorInput[], doc: PMNode, tracked: Trac
 //     positions instead of a scan of the whole document. It and tier 3 start
 //     from the *previous* range, whose width is what re-finds a quote
 //     spanning a block boundary (resolveAnchorInDoc).
-//  3. **A full scan**, once, and if that fails the anchor is left detached
-//     and *not* retried on later transactions. Retrying would mean an
-//     O(document × quote) scan per keystroke, forever, for an annotation
-//     whose text is genuinely gone — the exact cost tier 2 exists to avoid,
-//     reintroduced by the case least likely to repay it. Detachment is
-//     re-evaluated on the next anchor push instead, which is the doc-side
-//     equivalent of the post side re-testing a DETACHED thread at the next
-//     publish rather than continuously (COLLAB.md §1).
+//  3. **The whole document**, and failing that the anchor is detached. When
+//     it is looked for again is the surface's choice (`retryDetached`, below).
+//     Off, it waits for the next anchor push, the doc-side equivalent of the
+//     post side re-testing a DETACHED thread at the next publish rather than
+//     continuously (COLLAB.md §1). On, every content change looks for it as
+//     that push would, from its stored columns (`fromColumns`), beginning
+//     with the change that detached it: the stored offsets can hold where the
+//     search from the previous range is ambiguous, and the stored width can
+//     be the one a passage across blocks has again.
 function reresolve(
   anchors: TrackedAnchor[],
   tr: Transaction,
@@ -328,27 +328,7 @@ function reresolve(
   const edges = resolveEdges(anchors, newDoc);
   return anchors.map((anchor, index) => {
     if (anchor.kind === "edge") return edges![index];
-    if (!anchor.resolved) {
-      // PLAN.md §22e / docs/COLLAB.md's 2026-08-13 entry — tier 3's
-      // detached-is-sticky rule, relaxed for an **annotation body**.
-      //
-      // The rule exists because `findQuoteOccurrences` is O(document × quote)
-      // and a doc is large, so retrying a genuinely-gone quote per keystroke
-      // reintroduces exactly the cost tier 2 avoids. A body has no keystrokes
-      // here: AnnotationBodyReader is read-only, and its content changes only
-      // when a new settled version is pushed in, so a full scan runs once per
-      // edit of the parent, as one already runs on load and on every anchor
-      // push. That is cheap at any length (about 50ms for a detached quote in
-      // a 100,000-character body), and it buys something the doc side cannot
-      // have: a reply re-attaches live as its parent is edited back toward
-      // what it quoted, which is the ordinary case when someone is rewording
-      // their own annotation around a passage that was replied to.
-      //
-      // `null` stays null when the text really is gone; what changes is only
-      // that the question is asked again.
-      if (!retryDetached) return anchor;
-      return { ...anchor, resolved: resolveAnchorInDoc(newDoc, anchor.from, anchor.to, anchor.quotedText, undefined, anchor.chips) };
-    }
+    if (!anchor.resolved) return retryDetached ? { ...anchor, resolved: fromColumns(anchor, newDoc) } : anchor;
     const from = tr.mapping.map(anchor.resolved.from, 1);
     const to = tr.mapping.map(anchor.resolved.to, -1);
     if (anchorHolds(newDoc, from, to, anchor.quotedText, anchor.chips)) {
@@ -359,18 +339,21 @@ function reresolve(
     // while the previous range is still right whenever nothing before it
     // changed — and its width is what lets resolveAnchorInDoc re-find a quote
     // spanning a block boundary when something did.
-    return {
-      ...anchor,
-      resolved: resolveAnchorInDoc(
-        newDoc,
-        anchor.resolved.from,
-        anchor.resolved.to,
-        anchor.quotedText,
-        { pos: anchor.resolved.from, radius },
-        anchor.chips,
-      ),
-    };
+    const followed = resolveAnchorInDoc(
+      newDoc,
+      anchor.resolved.from,
+      anchor.resolved.to,
+      anchor.quotedText,
+      { pos: anchor.resolved.from, radius },
+      anchor.chips,
+    );
+    return { ...anchor, resolved: followed ?? (retryDetached ? fromColumns(anchor, newDoc) : null) };
   });
+}
+
+/** Where an anchor's stored columns find it in this document: all a detached anchor, or a new one, has to go by. */
+function fromColumns(anchor: AnnotationAnchorInput, doc: PMNode): AnchorRange | null {
+  return resolveAnchorInDoc(doc, anchor.from, anchor.to, anchor.quotedText, undefined, anchor.chips);
 }
 
 /** Slack around the size-delta window, so a same-length edit still has somewhere to look. */
@@ -399,11 +382,17 @@ function rangeMaps(anchors: TrackedAnchor[]): Pick<AnnotationHighlightState, "ra
 export const AnnotationHighlight = Extension.create<{
   anchors: AnnotationAnchorInput[];
   /**
-   * Whether a detached anchor is re-searched on every content change
-   * (PLAN.md §22e) — true only where content changes are rare enough for
-   * that to be free, which means an annotation body (once per settled
-   * version) and not a doc (once per remote keystroke). See `reresolve`'s own
-   * comment for the measurement behind the split.
+   * Whether a detached anchor is looked for again at every content change
+   * (`reresolve`, tier 3). On for the two surfaces nobody types in. In a
+   * doc's reading view each version the scrub bar shows is a content change,
+   * and a passage one version lacks is in the next; in a note's body a reply
+   * re-attaches as its parent is edited back toward the words it quoted
+   * (PLAN.md §22e). What it costs is one flattening of each document a
+   * change makes while anything is detached (quote-occurrences.ts), about
+   * 1ms at 120,000 characters, and a lookup per detached anchor.
+   *
+   * Off for the doc editor, where a content change is a local keystroke and
+   * that millisecond is unmeasured against typing (PERFORMANCE.md).
    */
   retryDetached: boolean;
 }>({
