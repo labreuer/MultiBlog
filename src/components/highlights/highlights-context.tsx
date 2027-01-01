@@ -52,10 +52,14 @@ type HighlightsValue = {
   add: (part: HighlightPart, atVersion: string | null, scrubUpdateId: string | null) => Promise<string | null>;
   /** `add` for a passage of a note's body, which has no version to name (`addNoteHighlight`). */
   addInNote: (noteId: string, part: HighlightPart) => Promise<string | null>;
-  /** Rejects when the server couldn't be reached or refused; the list is unchanged then. */
-  remove: (id: string) => Promise<void>;
-  /** Removes exactly the highlights listed now; one made since the page loaded, never shown, stays. */
-  clear: () => Promise<void>;
+  /** Resolves to null once it is gone. Rejects when the action threw (no connection, an expired session); the list is unchanged then. */
+  remove: (id: string) => Promise<null>;
+  /**
+   * Removes exactly the highlights listed now; one made since the page loaded,
+   * never shown, stays. Resolves and rejects as `remove` does, with whatever
+   * went before a rejection already off the list.
+   */
+  clear: () => Promise<null>;
   /** Resolves to an error message, or null once the note is saved. */
   editNote: (id: string, note: string) => Promise<string | null>;
   /**
@@ -82,7 +86,8 @@ export function useHighlightPlace(): (highlight: HighlightView) => number | "los
 
 // `add`, `editNote` and `setColor` answer UNREACHABLE_MESSAGE when the action
 // threw rather than refused, so a note being written isn't lost to an error
-// boundary replacing the reading view.
+// boundary replacing the reading view. `remove` and `clear` reject instead,
+// for the button's runner to catch (`useSelectionAction`), which says the same.
 
 /**
  * Where a tab keeps the color it last picked, which its next highlight takes
@@ -194,6 +199,7 @@ export function HighlightsProvider({
       await removeHighlightsInDoc(docId, [id]);
       setHighlights((current) => current.filter((h) => h.id !== id));
       setOpen((current) => (current === id ? null : current));
+      return null;
     },
     [docId],
   );
@@ -210,6 +216,7 @@ export function HighlightsProvider({
       rest = rest.slice(taken);
     }
     setOpen(null);
+    return null;
   }, [docId, highlights]);
 
   const editNote = useCallback(async (id: string, note: string) => {

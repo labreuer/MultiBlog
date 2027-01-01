@@ -192,8 +192,11 @@ whose highlights these are, so nothing in it checks again (`TagChips`' stance). 
   columns, as does the first back at the live end. It covers annotations and link parts alike.
 - **A throw is an inline message.** An action that throws (a lost connection, an expired
   session) inside an async transition would reach the nearest error boundary and replace the
-  reading view, losing a note being written. So the context's `add` and `editNote`, and the
-  selection popover's shared runner, catch it and say so where the error would have gone.
+  reading view, losing a note being written. So every button that writes runs through one
+  runner (`useSelectionAction`): the selection popovers', the highlight popover's and the
+  byline menu's. It catches a throw and says so where a refusal would have gone. The context's
+  `add`, `editNote` and `setColor` catch their own as well and answer the same message;
+  `remove` and `clear` reject, for the runner to catch.
 
 ## In a note
 

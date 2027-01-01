@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useRef, useState } from "react";
+import { useSelectionAction } from "@/components/annotation/use-selection-action";
 import { useCloseOnOutsideClick } from "@/components/use-close-on-outside-click";
 import type { HighlightView } from "@/lib/highlight-data";
 import { highlightLayer } from "@/lib/highlight-color";
@@ -37,8 +38,7 @@ export default function HighlightsMenu() {
   const menuRef = useRef<HTMLDetailsElement>(null);
   useCloseOnOutsideClick(menuRef);
   const [confirmingClear, setConfirmingClear] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const { working: pending, error, run } = useSelectionAction();
 
   if (!ctx || ctx.highlights.length === 0) return null;
   const { highlights } = ctx;
@@ -59,17 +59,6 @@ export default function HighlightsMenu() {
       void jumpToHighlight(h.id, cardsOf(h.noteId, notes)).then((there) => {
         if (there) ctx.setOpenId(h.id);
       });
-    });
-  }
-
-  function run(action: () => Promise<void>, failure: string) {
-    setError(null);
-    startTransition(async () => {
-      try {
-        await action();
-      } catch {
-        setError(failure);
-      }
     });
   }
 
@@ -106,7 +95,7 @@ export default function HighlightsMenu() {
         type="button"
         className={styles.itemRemove}
         disabled={pending}
-        onClick={() => run(() => ctx.remove(h.id), "That highlight couldn't be removed; try again.")}
+        onClick={() => run(() => ctx.remove(h.id))}
       >
         Remove
       </button>
@@ -131,7 +120,7 @@ export default function HighlightsMenu() {
                   type="button"
                   className={styles.linkButton}
                   disabled={pending}
-                  onClick={() => run(() => ctx.clear(), "The highlights couldn't be cleared; try again.")}
+                  onClick={() => run(() => ctx.clear())}
                 >
                   Clear
                 </button>{" "}

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/dom";
 import { HIGHLIGHT_NOTE_MAX_LENGTH, normalizeHighlightNote } from "@/lib/highlight-note";
 import { HIGHLIGHT_PRESETS, highlightLayer, isCustomHighlightColor, parseHighlightColor } from "@/lib/highlight-color";
+import { useSelectionAction } from "@/components/annotation/use-selection-action";
 import { highlightSpanSelector } from "./highlight-dom";
 import { useHighlights } from "./highlights-context";
 import composerStyles from "@/components/annotation/AnnotationComposer.module.css";
@@ -28,15 +29,18 @@ export default function HighlightPopover({ containerRef }: { containerRef: RefOb
   const popoverRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  // Every button's action goes through `run`: one `pending` disables them all,
+  // and a refusal or a throw from any of them lands in the one error slot.
+  const { working: pending, error, run } = useSelectionAction();
   const pickerRef = useRef<HTMLInputElement>(null);
 
   const highlight = ctx?.openId ? (ctx.highlights.find((h) => h.id === ctx.openId) ?? null) : null;
   const openId = highlight?.id ?? null;
   const setOpenId = ctx?.setOpenId;
 
-  useEffect(() => {
+  // A layout effect, and computePosition answers in a microtask, so the
+  // position is written before the popover first paints.
+  useLayoutEffect(() => {
     const popover = popoverRef.current;
     const container = containerRef.current;
     if (!openId || !popover || !container) return;
@@ -99,15 +103,11 @@ export default function HighlightPopover({ containerRef }: { containerRef: RefOb
     const onChange = () => {
       const color = parseHighlightColor(picker.value);
       if (color === undefined) return;
-      setError(null);
-      startTransition(async () => {
-        const message = await setColor(openId, color);
-        if (message) setError(message);
-      });
+      run(() => setColor(openId, color));
     };
     picker.addEventListener("change", onChange);
     return () => picker.removeEventListener("change", onChange);
-  }, [openId, setColor, editing]);
+  }, [openId, setColor, editing, run]);
 
   if (!ctx || !highlight) return null;
 
@@ -122,32 +122,20 @@ export default function HighlightPopover({ containerRef }: { containerRef: RefOb
 
   function choose(color: string | null) {
     if (!ctx || !highlight || color === current) return;
-    setError(null);
-    startTransition(async () => {
-      const message = await ctx.setColor(highlight.id, color);
-      if (message) setError(message);
-    });
+    run(() => ctx.setColor(highlight.id, color));
   }
 
   function remove() {
     if (!ctx || !highlight) return;
-    setError(null);
-    startTransition(async () => {
-      try {
-        await ctx.remove(highlight.id);
-      } catch {
-        setError("That highlight couldn't be removed; try again.");
-      }
-    });
+    run(() => ctx.remove(highlight.id));
   }
 
   function saveNote() {
     if (!ctx || !highlight) return;
-    setError(null);
-    startTransition(async () => {
+    run(async () => {
       const message = await ctx.editNote(highlight.id, draft);
-      if (message) setError(message);
-      else setEditing(false);
+      if (!message) setEditing(false);
+      return message;
     });
   }
 
