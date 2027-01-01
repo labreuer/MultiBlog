@@ -1,7 +1,8 @@
 // Proves the hand-written DDL in add_tags — and, since
-// docs/ANCHORED_LINKS.md, in add_anchored_links, and since docs/PDF.md §13 in
-// file_versions and file_version_anchor_checks — actually enforces what its
-// comments claim (PLAN.md §20b/§20c).
+// docs/ANCHORED_LINKS.md, in add_anchored_links, since docs/PDF.md §13 in
+// file_versions and file_version_anchor_checks, and since docs/HIGHLIGHTS.md
+// in highlights — actually enforces what its comments claim (PLAN.md
+// §20b/§20c).
 //
 // Everything else in this folder verifies *stored data*. This one verifies the
 // *schema* — that the two CHECK constraints and the case-insensitive name index
@@ -70,11 +71,13 @@ type Fixtures = {
   fileVersionId: string;
   otherFileId: string;
   otherFileVersionId: string;
+  /** A highlight of linkUserId's with no anchor yet, for highlight_anchor's rows (docs/HIGHLIGHTS.md). */
+  highlightId: string;
 };
 
 type Probe = {
   name: string;
-  /** What must reject it, spelled as Postgres names it in the error. */
+  /** What must reject it, spelled as Postgres names it in the error; for a must-hold probe, what does the thing probed. */
   constraint: string;
   /** Why the rejection matters — the design decision the constraint encodes. */
   why: string;
@@ -587,6 +590,203 @@ MUST_ACCEPT.push(
   },
 );
 
+// docs/HIGHLIGHTS.md, "Schema" — the fourth anchor table on the §20a
+// envelope, and the highlight it anchors. Each row below breaks one constraint and no
+// other: Postgres names the first CHECK a row fails, so a row failing two
+// proves only one of them.
+MUST_REJECT.push(
+  {
+    name: "highlight_anchor with no target",
+    constraint: "highlight_anchor_one_target_check",
+    why: "the §20a object arc, on this table as on every anchor table",
+    attempt: (tx, f) =>
+      tx.$executeRaw`
+        INSERT INTO highlight_anchor (id, highlight_id, selector_kind, anchor_from, anchor_to, quoted_text, selector, ydoc_update_id)
+        VALUES ('probe-h-none', ${f.highlightId}, 'DOC_RANGE', 3, 9, 'six ch', '{"v":1,"before":"","after":"","blocks":1}'::jsonb, 1)`,
+  },
+  {
+    name: "highlight_anchor with two targets",
+    constraint: "highlight_anchor_one_target_check",
+    why: "one row means exactly one object (§20i)",
+    attempt: (tx, f) =>
+      tx.$executeRaw`
+        INSERT INTO highlight_anchor (id, highlight_id, doc_id, post_id, selector_kind, anchor_from, anchor_to, quoted_text, selector, ydoc_update_id)
+        VALUES ('probe-h-two', ${f.highlightId}, ${f.docId}, ${f.postId}, 'DOC_RANGE', 3, 9, 'six ch', '{"v":1,"before":"","after":"","blocks":1}'::jsonb, 1)`,
+  },
+  {
+    name: "highlight_anchor with a selector kind and no range",
+    constraint: "highlight_anchor_selector_columns_check",
+    why: "the part columns are all-or-nothing, as on the other anchor tables (§20b)",
+    attempt: (tx, f) =>
+      tx.$executeRaw`
+        INSERT INTO highlight_anchor (id, highlight_id, doc_id, selector_kind, ydoc_update_id)
+        VALUES ('probe-h-kindonly', ${f.highlightId}, ${f.docId}, 'DOC_RANGE', 1)`,
+  },
+  {
+    name: "highlight_anchor on a whole object",
+    constraint: "highlight_anchor_has_passage_check",
+    why: "a highlight is a passage: a row with no selector paints nothing anywhere, and nothing lists it as lost",
+    attempt: (tx, f) =>
+      tx.$executeRaw`INSERT INTO highlight_anchor (id, highlight_id, doc_id) VALUES ('probe-h-whole', ${f.highlightId}, ${f.docId})`,
+  },
+  {
+    name: "a DOC_RANGE highlight_anchor with no version stamp",
+    constraint: "highlight_anchor_doc_range_stamp_check",
+    why: "a doc passage's offsets mean something only at the version they were measured at (docs/COLLAB.md §2b)",
+    attempt: (tx, f) =>
+      tx.$executeRaw`
+        INSERT INTO highlight_anchor (id, highlight_id, doc_id, selector_kind, anchor_from, anchor_to, quoted_text, selector)
+        VALUES ('probe-h-unstamped', ${f.highlightId}, ${f.docId}, 'DOC_RANGE', 3, 9, 'six ch', '{"v":1,"before":"","after":"","blocks":1}'::jsonb)`,
+  },
+  {
+    name: "a PDF_TEXT highlight_anchor with no version",
+    constraint: "highlight_anchor_file_version_check",
+    why: "the shared row shape: this table takes the rule before it takes a PDF writer (docs/PDF.md §13)",
+    attempt: (tx, f) =>
+      tx.$executeRaw`
+        INSERT INTO highlight_anchor (id, highlight_id, file_id, selector_kind, selector)
+        VALUES ('probe-h-unversioned', ${f.highlightId}, ${f.fileId}, 'PDF_TEXT', '{}'::jsonb)`,
+  },
+  {
+    name: "a PDF_TEXT highlight_anchor naming a version of another file",
+    constraint: "highlight_anchor_file_version_id_file_id_fkey",
+    why: "an anchor's version is one of its own file's, or its quads are other sheets'",
+    attempt: (tx, f) =>
+      tx.$executeRaw`
+        INSERT INTO highlight_anchor (id, highlight_id, file_id, file_version_id, selector_kind, selector)
+        VALUES ('probe-h-foreign', ${f.highlightId}, ${f.fileId}, ${f.otherFileVersionId}, 'PDF_TEXT', '{}'::jsonb)`,
+  },
+  {
+    name: "a highlight_anchor on a doc naming a file's version",
+    constraint: "highlight_anchor_file_version_check",
+    why: "a row with a version has a file, or the pair key never looks at the version",
+    attempt: (tx, f) =>
+      tx.$executeRaw`
+        INSERT INTO highlight_anchor (id, highlight_id, doc_id, file_version_id, selector_kind, selector)
+        VALUES ('probe-h-doc-versioned', ${f.highlightId}, ${f.docId}, ${f.fileVersionId}, 'PDF_TEXT', '{}'::jsonb)`,
+  },
+  {
+    name: "a DOC_RANGE highlight_anchor on a file naming a version",
+    constraint: "highlight_anchor_file_version_check",
+    why: "the other direction of the same equality: a version is named by a PDF_TEXT row and by no other",
+    attempt: (tx, f) =>
+      tx.$executeRaw`
+        INSERT INTO highlight_anchor
+          (id, highlight_id, file_id, file_version_id, selector_kind, anchor_from, anchor_to, quoted_text, selector, ydoc_update_id)
+        VALUES ('probe-h-range-versioned', ${f.highlightId}, ${f.fileId}, ${f.fileVersionId}, 'DOC_RANGE', 3, 9, 'six ch',
+          '{"v":1,"before":"","after":"","blocks":1}'::jsonb, 1)`,
+  },
+  {
+    name: "a highlight with a blank note",
+    constraint: "highlight_note_not_blank_check",
+    why: "a note is null or a note: the writer stores whitespace as null, and this holds any other writer to it",
+    attempt: (tx, f) => tx.$executeRaw`INSERT INTO highlight (id, owner_id, note) VALUES ('probe-h-blank', ${f.linkUserId}, '   ')`,
+  },
+  {
+    name: "a highlight colored 'yellow'",
+    constraint: "highlight_color_check",
+    why: "the yellow is null, so its name would be a second value for one color (src/lib/highlight-color.ts)",
+    attempt: (tx, f) => tx.$executeRaw`INSERT INTO highlight (id, owner_id, color) VALUES ('probe-h-yellow', ${f.linkUserId}, 'yellow')`,
+  },
+  {
+    name: "a highlight colored in upper-case hex",
+    constraint: "highlight_color_check",
+    why: "a picked color is stored in lower case, one spelling per color",
+    attempt: (tx, f) => tx.$executeRaw`INSERT INTO highlight (id, owner_id, color) VALUES ('probe-h-upper', ${f.linkUserId}, '#A1B2C3')`,
+  },
+  {
+    name: "a highlight colored by a CSS expression",
+    constraint: "highlight_color_check",
+    why: "the stored value is a color, never something a style could be given beyond one",
+    attempt: (tx, f) => tx.$executeRaw`INSERT INTO highlight (id, owner_id, color) VALUES ('probe-h-css', ${f.linkUserId}, 'var(--text)')`,
+  },
+);
+
+MUST_ACCEPT.push(
+  {
+    name: "a DOC_RANGE highlight_anchor on a doc, stamped",
+    constraint: "",
+    why: "the row createHighlights writes for a passage of a doc (docs/HIGHLIGHTS.md)",
+    attempt: (tx, f) =>
+      tx.$executeRaw`
+        INSERT INTO highlight_anchor (id, highlight_id, doc_id, selector_kind, anchor_from, anchor_to, quoted_text, selector, ydoc_update_id)
+        VALUES ('probe-h-ok', ${f.highlightId}, ${f.docId}, 'DOC_RANGE', 3, 9, 'six ch', '{"v":1,"before":"","after":"","blocks":1}'::jsonb, 1)`,
+  },
+  {
+    name: "a DOC_RANGE highlight_anchor on a note, stamped",
+    constraint: "",
+    why: "the row createHighlights writes for a passage of a note's body: the annotation leg as the one target",
+    attempt: async (tx, f) => {
+      await tx.$executeRaw`INSERT INTO annotation (id, user_id, doc_id) VALUES ('probe-h-note', ${f.userId}, ${f.docId})`;
+      await tx.$executeRaw`
+        INSERT INTO highlight_anchor
+          (id, highlight_id, target_annotation_id, selector_kind, anchor_from, anchor_to, quoted_text, selector, ydoc_update_id)
+        VALUES ('probe-h-note-ok', ${f.highlightId}, 'probe-h-note', 'DOC_RANGE', 3, 9, 'six ch',
+          '{"v":1,"before":"","after":"","blocks":1}'::jsonb, 1)`;
+    },
+  },
+  {
+    name: "a PDF_TEXT highlight_anchor on a version of its own file",
+    constraint: "",
+    why: "the shape a PDF highlight would take, which the version rule must leave room for",
+    attempt: (tx, f) =>
+      tx.$executeRaw`
+        INSERT INTO highlight_anchor (id, highlight_id, file_id, file_version_id, selector_kind, selector)
+        VALUES ('probe-h-pdf-ok', ${f.highlightId}, ${f.fileId}, ${f.fileVersionId}, 'PDF_TEXT', '{}'::jsonb)`,
+  },
+  {
+    name: "a highlight with a note and a preset color",
+    constraint: "",
+    why: "a preset's name other than the yellow's, and a note that says something",
+    attempt: (tx, f) =>
+      tx.$executeRaw`INSERT INTO highlight (id, owner_id, note, color) VALUES ('probe-h-green', ${f.linkUserId}, 'Probe: why', 'green')`,
+  },
+  {
+    name: "a highlight with a picked color",
+    constraint: "",
+    why: "#rrggbb in lower case, as parseHighlightColor stores one",
+    attempt: (tx, f) => tx.$executeRaw`INSERT INTO highlight (id, owner_id, color) VALUES ('probe-h-picked', ${f.linkUserId}, '#a1b2c3')`,
+  },
+);
+
+// What a trigger does, which no rejected or accepted insert shows: each
+// attempt writes rows, acts, and throws unless the database is left as the
+// trigger's comment says.
+const MUST_HOLD: Probe[] = [
+  {
+    name: "deleting a highlight's anchor deletes the highlight",
+    constraint: "highlight_anchor_delete_highlight",
+    why:
+      "the target FKs cascade to highlight_anchor alone, so without the trigger a deleted doc leaves highlights " +
+      "with no passage, which no reader is shown and nobody can remove",
+    attempt: async (tx, f) => {
+      await tx.$executeRaw`INSERT INTO highlight (id, owner_id) VALUES ('probe-h-trigger', ${f.linkUserId})`;
+      await tx.$executeRaw`
+        INSERT INTO highlight_anchor (id, highlight_id, doc_id, selector_kind, anchor_from, anchor_to, quoted_text, selector, ydoc_update_id)
+        VALUES ('probe-h-trigger-anchor', 'probe-h-trigger', ${f.docId}, 'DOC_RANGE', 3, 9, 'six ch', '{"v":1,"before":"","after":"","blocks":1}'::jsonb, 1)`;
+      await tx.$executeRaw`DELETE FROM highlight_anchor WHERE id = 'probe-h-trigger-anchor'`;
+      const left = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM highlight WHERE id = 'probe-h-trigger'`;
+      if (left.length > 0) throw new Error("the highlight outlived its anchor");
+    },
+  },
+  {
+    name: "deleting a highlight takes its anchor, and the trigger doesn't object",
+    // The cascade is what takes the anchor, and would with no trigger at all:
+    // what this shows of the trigger is only that it lets the delete through.
+    constraint: "highlight_anchor_highlight_id_fkey, past highlight_anchor_delete_highlight",
+    why: "Remove deletes the highlight first, and its cascade fires the trigger on a row whose highlight is already going",
+    attempt: async (tx, f) => {
+      await tx.$executeRaw`INSERT INTO highlight (id, owner_id) VALUES ('probe-h-parent', ${f.linkUserId})`;
+      await tx.$executeRaw`
+        INSERT INTO highlight_anchor (id, highlight_id, doc_id, selector_kind, anchor_from, anchor_to, quoted_text, selector, ydoc_update_id)
+        VALUES ('probe-h-parent-anchor', 'probe-h-parent', ${f.docId}, 'DOC_RANGE', 3, 9, 'six ch', '{"v":1,"before":"","after":"","blocks":1}'::jsonb, 1)`;
+      await tx.$executeRaw`DELETE FROM highlight WHERE id = 'probe-h-parent'`;
+      const left = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM highlight_anchor WHERE id = 'probe-h-parent-anchor'`;
+      if (left.length > 0) throw new Error("the anchor outlived its highlight");
+    },
+  },
+];
+
 /** Aborts the probe transaction without being mistaken for a real failure. */
 class RollbackSignal extends Error {}
 
@@ -706,6 +906,7 @@ async function main() {
       };
       const fileA = await probeFile("a");
       const fileB = await probeFile("b");
+      const highlight = await tx.highlight.create({ data: { ownerId: linkUser.id }, select: { id: true } });
       const fixtures: Fixtures = {
         fileId: fileA.fileId,
         fileVersionId: fileA.versionId,
@@ -721,6 +922,7 @@ async function main() {
         linkUser2Id: linkUser2.id,
         commentId: probeComment.id,
         commentRevisionId: probeComment.revisions[0].id,
+        highlightId: highlight.id,
       };
 
       for (const probe of MUST_REJECT) {
@@ -756,6 +958,15 @@ async function main() {
         }
       }
 
+      for (const probe of MUST_HOLD) {
+        const fault = await attemptInSavepoint(tx, probe, fixtures);
+        if (fault !== null) {
+          failures.push(`${probe.name}: FAILED (${probe.constraint}). ${probe.why}. Said: ${fault.split("\n")[0]}`);
+        } else {
+          console.log(`  ok    ${probe.name}\n          → ${probe.constraint}`);
+        }
+      }
+
       // Always. Nothing above is meant to survive.
       throw new RollbackSignal();
     })
@@ -764,8 +975,8 @@ async function main() {
     });
 
   console.log(
-    `\n${MUST_REJECT.length + MUST_ACCEPT.length} constraint probe(s) — ` +
-      `${MUST_REJECT.length} must reject, ${MUST_ACCEPT.length} must accept — ${failures.length} failure(s)`,
+    `\n${MUST_REJECT.length + MUST_ACCEPT.length + MUST_HOLD.length} constraint probe(s) — ` +
+      `${MUST_REJECT.length} must reject, ${MUST_ACCEPT.length} must accept, ${MUST_HOLD.length} must hold — ${failures.length} failure(s)`,
   );
   for (const f of failures) console.log(`  FAIL  ${f}`);
   for (const r of KNOWN_RESIDUALS) console.log(`  NOTE  not covered: ${r}`);

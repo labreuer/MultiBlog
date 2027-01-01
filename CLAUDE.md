@@ -96,9 +96,9 @@ before changing the behavior it describes.
   (`src/lib/annotation-marks.ts`) is the one function that answers for both, and every rail and
   jump target goes through it rather than knowing there are two. docs/ANNOTATIONS.md
   "Anchoring", docs/COLLAB.md.
-- **One anchor row shape, per-consumer tables.** `tag_anchor`, `anchored_link_anchor` and
-  `comment_quote_anchor` (docs/ANCHORED_LINKS.md, docs/COMMENTS.md "The anchor row" — and,
-  from §20's PR 2,
+- **One anchor row shape, per-consumer tables.** `tag_anchor`, `anchored_link_anchor`,
+  `comment_quote_anchor` and `highlight_anchor` (docs/ANCHORED_LINKS.md, docs/COMMENTS.md
+  "The anchor row", docs/HIGHLIGHTS.md "Schema" — and, from §20's PR 2,
   `annotation_anchor`) share a column shape by
   *compiler*, not by convention:
   `src/lib/anchors/` holds the target arc as a discriminated union, `parseSelector`, and the

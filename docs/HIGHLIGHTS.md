@@ -60,6 +60,9 @@ deletes the parent after its anchor, whatever deleted it: a cascade, a script or
 does the other anchor tables': replay the doc or the note's body to the stamp, and `textBetween(from, to)` is
 `quoted_text`. It also reports a `highlight` with no anchor row as an error
 (`highlight-orphan`), which the trigger missing or bypassed would leave.
+`scripts/integrity/check-tag-constraints.ts` proves the schema itself: each CHECK on the two
+tables refuses a row that breaks it and no other, the writers' rows go in (a passage of a
+doc, and one of a note), and deleting an anchor takes its highlight.
 
 ## Writing one
 

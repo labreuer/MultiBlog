@@ -252,7 +252,10 @@ rolls back. It has grown with every anchor table since: `add_anchored_links`' CH
 partial index, and `comment_quote_anchors`' three CHECKs (PLAN.md §23c) plus the one probe
 that matters most there — a `tag_anchor` with both a doc and a comment target must be refused,
 which proves the rewritten one-target CHECK *counts* the fifth arc column rather than merely
-tolerating it.
+tolerating it. For `highlights` (docs/HIGHLIGHTS.md, "Schema") it probes `highlight_anchor`'s
+CHECKs and `highlight`'s note and color CHECKs, and it has a third kind of probe beside
+"must reject" and "must accept": "must hold", for what a trigger does, which writes rows, acts
+and looks at what is left (deleting an anchor deletes its highlight).
 
 It exists because nothing else can reach them. `npx tsc --noEmit` sees TypeScript, and every
 violation is well-typed. `npm run e2e` drives the UI, and the UI never attempts one — the

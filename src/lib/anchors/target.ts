@@ -1,16 +1,19 @@
 import { ANCHOR_TARGET_KINDS, type AnchorTarget, type AnchorTargetKind } from "./types";
 
-// PLAN.md §20a — the one place the object arc's four nullable FK columns are
+// PLAN.md §20a — the one place the object arc's five nullable FK columns are
 // turned into `AnchorTarget` and back.
 //
-// Both anchor tables use these rather than reading the columns directly, which
-// is what keeps "exactly one non-null" from being restated per call site. The
+// Every anchor table's rows are written through `targetToColumns`, and a
+// reader that must answer for any leg goes through `targetFromColumns`, which
+// is what keeps "exactly one non-null" from being restated per call site. (A
+// consumer that writes two legs only, as highlights do a doc and a note, may
+// read those two by name.) The
 // database enforces it with a hand-written `CHECK (num_nonnulls(…) = 1)`; this
 // is the application-side face of the same rule, and `targetFromColumns`
 // returning null is what a row violating it would look like from here — a
 // state the CHECK makes unreachable, handled anyway rather than asserted away.
 
-/** The column shape shared by `tag_anchor`, `anchored_link_anchor` and `comment_quote_anchor`. */
+/** The column shape shared by `tag_anchor`, `anchored_link_anchor`, `comment_quote_anchor` and `highlight_anchor`. */
 export type AnchorTargetColumns = {
   docId: string | null;
   postId: string | null;
@@ -19,7 +22,7 @@ export type AnchorTargetColumns = {
   targetCommentId: string | null;
 };
 
-/** `AnchorTarget` → the four columns, exactly one of them set. */
+/** `AnchorTarget` → the five columns, exactly one of them set. */
 export function targetToColumns(target: AnchorTarget): AnchorTargetColumns {
   return {
     docId: target.kind === "doc" ? target.id : null,
@@ -31,7 +34,7 @@ export function targetToColumns(target: AnchorTarget): AnchorTargetColumns {
 }
 
 /**
- * The four columns → `AnchorTarget`, or null if the arc is malformed (none
+ * The five columns → `AnchorTarget`, or null if the arc is malformed (none
  * set, or more than one). Unreachable while the CHECK holds; denying is the
  * safe answer if it ever doesn't, the same stance
  * `canUserAccessAnnotationYdoc` takes on a container-less annotation.
