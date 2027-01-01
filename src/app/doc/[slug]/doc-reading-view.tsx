@@ -186,12 +186,12 @@ export default async function DocReadingView({
   // decoration this page has to supply, where a mark-anchored one's arrives
   // with the content. One fetch, so the highlight and the card can't be
   // derived from two different snapshots.
-  const threads = await getDocAnnotationsAsThreads(doc.id);
-
-  // docs/HIGHLIGHTS.md — the viewer's own highlights here and in the notes
-  // below, and nobody else's: the session is a person, whose highlights are theirs and their bots'.
-  // Behind this page's gate, so nothing re-checks the doc.
-  const highlights = await highlightsOf(user.id, { docId: doc.id });
+  //
+  // docs/HIGHLIGHTS.md — beside them, the viewer's own highlights here and in
+  // the notes below, and nobody else's: the session is a person, whose
+  // highlights are theirs and their bots'. Behind this page's gate, so nothing
+  // re-checks the doc. Neither read waits on the other.
+  const [threads, highlights] = await Promise.all([getDocAnnotationsAsThreads(doc.id), highlightsOf(user.id, { docId: doc.id })]);
   const highlightNotes: HighlightNote[] = threads.flatMap((thread) =>
     thread.comments.map((note) => ({
       id: note.id,
