@@ -87,13 +87,16 @@ invariant), with two front doors: the reading view's server actions
   the owner, doc or note, offsets and version stamp, and answers the highlight already there (MCP
   marks it `existing: true`) with its note left as it was. So a retry or a second click on
   Highlight makes no duplicate, and a passage removed can be highlighted again at once, which
-  is why `highlight` takes no day-long `onceWithin` (MCP.md §4). From the reading view the
-  match is exact: the same words measured at another version are a second highlight. MCP
-  also counts one of the owner's with the same words at another stamp whose anchor resolves
+  is why `highlight` takes no day-long `onceWithin` (MCP.md §4). The match also counts one
+  of the owner's with the same words at another stamp whose anchor resolves
   (`resolveAnchorInDoc`, from its own offsets) to exactly the new range in what the new one
-  was measured in, the doc at its stamp or the note's body: where a read places it. Its
-  `version` is optional, so without this a retry after the doc changed would be measured at
-  a newer tail and double every passage. The candidates are one query of the owner's anchors
+  was measured in, the doc at its stamp or the note's body: where a read places it. So the
+  doc changing between two clicks on Highlight, or a highlight made at the live end and
+  again in a scrubbed view, is still one highlight; and MCP's `version` is optional, so
+  without this a retry after the doc changed would be measured at a newer tail and double
+  every passage. Every item carries the body it was measured in (`body`, required), so both
+  front doors match alike: the reading view's actions take theirs from the capture
+  (`captureAnchorWithBody`). The candidates are one query of the owner's anchors
   with the items' words, and the new highlights and their anchors two inserts, with ids made
   in `createHighlights`. A call's new highlights are made at one moment and their ids are
   random, so nothing stored says which came first: a list that shows an order takes it from

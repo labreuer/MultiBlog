@@ -7,7 +7,8 @@ import { forbidden, invalid, notFound } from "@/lib/api/errors";
 import { HIGHLIGHT_NOTE_MAX_LENGTH, normalizeHighlightNote } from "@/lib/highlight-note";
 import { parseHighlightColor } from "@/lib/highlight-color";
 import type { Actor } from "@/lib/actor";
-import { parseSelector, type AnchorSelector } from "@/lib/anchors";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { parseSelector, resolveAnchorInDoc, type AnchorSelector } from "@/lib/anchors";
 
 // docs/HIGHLIGHTS.md — the writes on highlights that take an explicit actor,
 // so the reading view's actions (src/app/actions/highlights.ts) and the MCP
@@ -108,7 +109,19 @@ export function highlightNoteOf(raw: string | null | undefined): string | null {
 const HIGHLIGHT_LOCK_SPACE = 0x686c6974;
 
 /** An anchor of the owner's already on a target, for `createHighlights`' items to be matched against. */
-export type ExistingHighlightAnchor = { from: number; to: number; quotedText: string; selector: AnchorSelector | null };
+type ExistingHighlightAnchor = { from: number; to: number; quotedText: string; selector: AnchorSelector | null };
+
+/**
+ * Whether an anchor measured at another version is the passage at `from`–`to`
+ * of `body`: it resolves there, from its own offsets, to exactly that range.
+ * `resolveAnchorInDoc` is what places a highlight wherever it is shown, so a
+ * match is one the reader would see lying on the new one.
+ */
+function isPassageIn(body: PMNode, from: number, to: number, existing: ExistingHighlightAnchor): boolean {
+  const chips = existing.selector?.kind === "DOC_RANGE" ? existing.selector.selector.chips : undefined;
+  const now = resolveAnchorInDoc(body, existing.from, existing.to, existing.quotedText, undefined, chips);
+  return now?.from === from && now?.to === to;
+}
 
 /**
  * Highlights, each with its anchor, in one transaction, for the actor's
@@ -121,12 +134,12 @@ export type ExistingHighlightAnchor = { from: number; to: number; quotedText: st
  * `existing` set, and its note left as it is; its color too, unless the item
  * asks to `recolorExisting` (MCP, given a color). So a retry, or a second
  * click on Highlight, makes no duplicate, and a passage removed can be highlighted
- * again at once. An item may also say what counts as its passage at another
- * version (`samePassage`, MCP's: one measured at an earlier stamp that resolves
- * to this range now), so a retry after the doc has changed is answered too.
- * Without it the match is exact: the same words measured at another version are
- * a new highlight. Per owner and target the check and the insert sit under one
- * advisory lock, so two concurrent calls can't both miss.
+ * again at once. One with the same words measured at another version is
+ * answered too, when it resolves in the item's `body` to exactly the item's
+ * range (`isPassageIn`): the doc changing between two clicks, or between a
+ * call and its retry, is not a second highlight. `body` is required, so both
+ * front doors match alike. Per owner and target the check and the insert sit
+ * under one advisory lock, so two concurrent calls can't both miss.
  */
 export async function createHighlights(
   actor: Actor,
@@ -136,8 +149,8 @@ export async function createHighlights(
     color?: string | null;
     /** Set the color on a passage already highlighted too: MCP's, when a color is given. */
     recolorExisting?: boolean;
-    /** Whether an anchor of the owner's with the same words, at another stamp, is this passage. */
-    samePassage?: (existing: ExistingHighlightAnchor) => boolean;
+    /** What the anchor was measured in: the doc at its stamp, or the note's settled body. */
+    body: PMNode;
   }[],
 ): Promise<{ ownerId: string; ids: string[]; existing: boolean[]; colors: (string | null)[] }> {
   const ownerId = await highlightOwnerOf(actor);
@@ -208,7 +221,7 @@ export async function createHighlights(
         const mine = candidates.filter((c) => c.target === target && c.existing.quotedText === (a.quotedText ?? ""));
         same =
           mine.find((c) => c.stamp === stamp && c.existing.from === a.anchorFrom && c.existing.to === a.anchorTo) ??
-          (item.samePassage ? mine.find((c) => c.stamp !== stamp && item.samePassage!(c.existing)) : undefined);
+          mine.find((c) => c.stamp !== stamp && isPassageIn(item.body, a.anchorFrom!, a.anchorTo!, c.existing));
       }
       if (same) {
         if (item.recolorExisting && same.color !== color) {

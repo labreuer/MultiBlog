@@ -449,6 +449,25 @@ test.describe("highlights in a doc", () => {
     await expect(popover(page)).toContainText("Highlighted for you alone.");
   });
 
+  test("a passage highlighted again after the doc changed is the highlight it already has", async ({ page, sharedDoc }) => {
+    await page.goto(`/doc/${sharedDoc.slug}`);
+    await highlightInDoc(page, QUOTED_TEXT);
+    const [first] = await getTestHighlights(sharedDoc.id);
+
+    // A paragraph added above: another version, and the passage at other offsets.
+    const para = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
+    await setTestDocBody({ docId: sharedDoc.id, content: [para("E2E a new opening paragraph."), para(QUOTED_BODY)] });
+    await page.reload();
+    await expect(docBody(page)).toContainText("E2E a new opening paragraph.");
+    await expect(washInDoc(page)).toHaveText(QUOTED_TEXT);
+
+    await highlightInDoc(page, QUOTED_TEXT);
+    await expect(page.getByTestId("annotation-popup")).toHaveCount(0);
+    expect(await getTestHighlights(sharedDoc.id)).toEqual([first]);
+    await expect(washInDoc(page)).toHaveAttribute("data-highlight-ids", first.id);
+    await expect(menu(page)).toContainText("Highlights (1)");
+  });
+
   test("a click past the line it ends opens nothing, a double-click on it selects, and a click on it opens it", async ({
     page,
     sharedDoc,

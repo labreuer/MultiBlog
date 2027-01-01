@@ -2,7 +2,6 @@ import { prisma } from "@/lib/prisma";
 import { ApiError, invalid } from "@/lib/api/errors";
 import { hasQuote } from "@/lib/quote-resolve";
 import { ydocRangeAnchorColumns } from "@/lib/anchors/capture";
-import { resolveAnchorInDoc } from "@/lib/anchors";
 import {
   assertMayHighlightNote,
   clearHighlights,
@@ -99,11 +98,7 @@ export async function highlightFor(ctx: McpContext, input: { on: string; highlig
         note,
         color,
         recolorExisting: h.color !== undefined,
-        samePassage: (existing) => {
-          const chips = existing.selector?.kind === "DOC_RANGE" ? existing.selector.selector.chips : undefined;
-          const now = resolveAnchorInDoc(body, existing.from, existing.to, existing.quotedText, undefined, chips);
-          return now?.from === at.from && now?.to === at.to;
-        },
+        body,
       });
       shown.push(at.shown);
     } catch (err) {

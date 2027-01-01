@@ -1,9 +1,10 @@
 "use server";
 
+import type { Node as PMNode } from "@tiptap/pm/model";
 import { auth } from "@/lib/auth";
 import { actorFromSessionUser, type Actor } from "@/lib/actor";
 import { ApiError } from "@/lib/api/errors";
-import { captureAnchorInYdoc, docRangeAnchorColumns, ydocRangeAnchorColumns } from "@/lib/anchors/capture";
+import { captureAnchorWithBody, docRangeAnchorColumns, ydocRangeAnchorColumns } from "@/lib/anchors/capture";
 import { parentSettledMark } from "@/lib/annotation-settle";
 import { resolveCaptureStamp, scrubbedCaptureStamp } from "@/lib/capture-stamp";
 import { highlightsByIds, type HighlightView } from "@/lib/highlight-data";
@@ -53,9 +54,13 @@ function partOf(part: unknown): { from: number; to: number; quotedText: string }
   };
 }
 
-/** Writes one captured passage as the actor's highlight, and answers it as the surface lists it. */
-async function saved(actor: Actor, anchor: HighlightAnchorRow, color: unknown): Promise<{ highlight?: HighlightView; error?: string }> {
-  const created = await createHighlights(actor, [{ anchor, note: null, color: parseHighlightColor(color) ?? null }]);
+/**
+ * Writes one captured passage as the actor's highlight, and answers it as the
+ * surface lists it. `body` is what it was captured in, where `createHighlights`
+ * looks for one of the owner's already on the passage.
+ */
+async function saved(actor: Actor, anchor: HighlightAnchorRow, body: PMNode, color: unknown): Promise<{ highlight?: HighlightView; error?: string }> {
+  const created = await createHighlights(actor, [{ anchor, note: null, color: parseHighlightColor(color) ?? null, body }]);
   const [highlight] = await highlightsByIds(created.ownerId, created.ids);
   return highlight ? { highlight } : { error: "The highlight was saved but couldn't be read back; reload to see it." };
 }
@@ -88,17 +93,17 @@ export async function addHighlight(
       (await scrubbedCaptureStamp(actor, docId, scrubUpdateId)) ??
       (await resolveCaptureStamp(ydocId, typeof atVersion === "string" ? atVersion : undefined));
     if (stamp === null) return { error: "This document can't be highlighted yet." };
-    const captured = await captureAnchorInYdoc({
+    const found = await captureAnchorWithBody({
       ydocId,
       throughUpdateId: stamp,
       extensions: docContentExtensions,
       schema: pmDocContentSchema,
       ...partOf(part),
     });
-    if (!captured) {
+    if (!found) {
       return { error: "The selected passage couldn't be highlighted — the document may have changed under the selection." };
     }
-    return await saved(actor, docRangeAnchorColumns(docId, captured, stamp), color);
+    return await saved(actor, docRangeAnchorColumns(docId, found.captured, stamp), found.body, color);
   } catch (err) {
     return refusal(err);
   }
@@ -122,17 +127,17 @@ export async function addNoteHighlight(
     await assertMayHighlightNote(actor, noteId);
     const stamp = await parentSettledMark(noteId);
     if (stamp === null) return { error: "This annotation can't be highlighted yet." };
-    const captured = await captureAnchorInYdoc({
+    const found = await captureAnchorWithBody({
       ydocId: ydocIdForAnnotation(noteId),
       throughUpdateId: stamp,
       extensions: annotationContentExtensions,
       schema: pmAnnotationContentSchema,
       ...partOf(part),
     });
-    if (!captured) {
+    if (!found) {
       return { error: "The selected passage couldn't be highlighted — the annotation may have changed since this page loaded." };
     }
-    return await saved(actor, ydocRangeAnchorColumns({ kind: "annotation", id: noteId }, captured, stamp), color);
+    return await saved(actor, ydocRangeAnchorColumns({ kind: "annotation", id: noteId }, found.captured, stamp), found.body, color);
   } catch (err) {
     return refusal(err);
   }

@@ -1,6 +1,6 @@
 import type * as Y from "yjs";
 import type { Extensions } from "@tiptap/core";
-import type { Schema } from "@tiptap/pm/model";
+import type { Node as PMNode, Schema } from "@tiptap/pm/model";
 import { TiptapTransformer } from "@hocuspocus/transformer";
 import { chipInputsForBody } from "../entity-chips/context";
 import { chipsInJSON } from "../entity-chips/renderings";
@@ -115,6 +115,19 @@ export async function captureAnchorInYdoc(opts: {
   /** The client's own reading of its selection. Verification input only. */
   quotedText: string;
 }): Promise<{ from: number; to: number; quotedText: string; selector: DocRangeSelector } | null> {
+  return (await captureAnchorWithBody(opts))?.captured ?? null;
+}
+
+/**
+ * `captureAnchorInYdoc`, and beside what it captured the body it was measured
+ * in: the ydoc at the stamp, as a node. For a caller with more to ask of that
+ * version than the one range, which a second replay would only rebuild
+ * (`createHighlights` looks in it for the owner's earlier highlights).
+ */
+export async function captureAnchorWithBody(opts: Parameters<typeof captureAnchorInYdoc>[0]): Promise<{
+  captured: { from: number; to: number; quotedText: string; selector: DocRangeSelector };
+  body: PMNode;
+} | null> {
   const { ydocId, throughUpdateId, extensions, schema, from, to, quotedText } = opts;
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || !quotedText.trim()) {
     return null;
@@ -127,7 +140,9 @@ export async function captureAnchorInYdoc(opts: {
     // Each chip's label as of now, for the records the selector keeps
     // (chips.ts). A body with no chip asks the database nothing.
     const labels = chipsInJSON(json).length > 0 ? chipLabels(json, await chipInputsForBody(json, chipStylesOf(doc))) : undefined;
-    return captureAnchorInNode(schema.nodeFromJSON(json), from, to, quotedText, labels);
+    const body = schema.nodeFromJSON(json);
+    const captured = captureAnchorInNode(body, from, to, quotedText, labels);
+    return captured && { captured, body };
   } catch (err) {
     // Best-effort, same stance applyAnnotationMark takes on an unreachable
     // collab server: the annotation row is valid either way, and posting
