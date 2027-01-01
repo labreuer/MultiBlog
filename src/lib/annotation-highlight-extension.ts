@@ -340,13 +340,25 @@ function reresolve(
       { pos: anchor.resolved.from, radius },
       anchor.chips,
     );
-    return { ...anchor, resolved: followed ?? (retryDetached ? fromColumns(anchor, newDoc) : null) };
+    return { ...anchor, resolved: followed ?? (retryDetached ? fromColumnsAfter(anchor, newDoc, anchor.resolved) : null) };
   });
 }
 
 /** Where an anchor's stored columns find it in this document: all a detached anchor, or a new one, has to go by. */
 function fromColumns(anchor: AnnotationAnchorInput, doc: PMNode): AnchorRange | null {
   return resolveAnchorInDoc(doc, anchor.from, anchor.to, anchor.quotedText, undefined, anchor.chips);
+}
+
+/**
+ * `fromColumns` for an anchor the search from `searched`, its previous range,
+ * has just failed to find in this document. That search ended with the whole
+ * document at that range's width, and the whole document is all `fromColumns`
+ * has past the stored offsets themselves. So at the same width only the
+ * offsets are left to ask, and a second search would find what the first did.
+ */
+function fromColumnsAfter(anchor: AnnotationAnchorInput, doc: PMNode, searched: AnchorRange): AnchorRange | null {
+  if (anchor.to - anchor.from !== searched.to - searched.from) return fromColumns(anchor, doc);
+  return anchorHolds(doc, anchor.from, anchor.to, anchor.quotedText, anchor.chips) ? { from: anchor.from, to: anchor.to } : null;
 }
 
 /** Slack around the size-delta window, so a same-length edit still has somewhere to look. */

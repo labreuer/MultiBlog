@@ -298,7 +298,9 @@ one place §2's "there is nothing to re-resolve, ever" is paid back in full. Ran
    the next publish rather than continuously. A doc's reading view and a note's body set
    `retryDetached`, and there every later content change looks for it again from its stored
    columns, as that push would, beginning with the change that detached it: the scrub bar shows
-   each version by a content change, and a passage one version lacks is in the next.
+   each version by a content change, and a passage one version lacks is in the next. In that
+   first change the whole document has just been searched from the previous range, so when the
+   stored range has the same width only its offsets are asked (`fromColumnsAfter`).
    A push starts each anchor still attached from where it is tracked, not from its stored
    columns, which describe the stamped state and not the live one.
 

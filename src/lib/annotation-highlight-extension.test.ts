@@ -152,6 +152,37 @@ test("a doc editor's detached anchor is found again by a push of the same list, 
   assert.deepEqual(getAnnotationAnchorRanges(repushed).get("n1"), { from: note.from, to: note.to });
 });
 
+// A passage across blocks is found by a window of its own width, or one a
+// boundary token wider, and by none narrower. An edit that reshapes it without
+// touching its words (its second paragraph lifted out of a blockquote) leaves
+// it tracked narrower than it is stored. A push back to the stored shape,
+// lower down, is then found neither from the tracked range nor at the stored
+// offsets, only by the whole document searched at the stored width: the
+// search `fromColumnsAfter` must not skip.
+test("a reading view's anchor tracked narrower than it is stored is found by a search at its stored width", () => {
+  const LEAD = "Lead one.";
+  const TAIL = "Tail two.";
+  const stored = () => [para(LEAD), { type: "blockquote", content: [para(TAIL)] }];
+  // LEAD's paragraph, then the blockquote's and its paragraph's opening tokens.
+  const anchor: AnnotationAnchorInput = { id: "a1", from: 1, to: 1 + LEAD.length + 3 + TAIL.length, quotedText: `${LEAD} ${TAIL}` };
+  for (const retryDetached of [true, false]) {
+    const start = EditorState.create({ doc: docOf(...stored()), plugins: [plugin([anchor], retryDetached)] });
+    assert.deepEqual(getAnnotationAnchorRanges(start).get("a1"), { from: anchor.from, to: anchor.to });
+
+    const inTail = start.doc.resolve(anchor.to - 1);
+    const lifted = start.apply(start.tr.lift(inTail.blockRange()!, 0));
+    assert.deepEqual(getAnnotationAnchorRanges(lifted).get("a1"), { from: anchor.from, to: anchor.to - 1 });
+
+    const above = "A line above.";
+    const back = pushContent(lifted, docOf(para(above), ...stored()));
+    const shift = above.length + 2;
+    assert.deepEqual(
+      getAnnotationAnchorRanges(back).get("a1"),
+      retryDetached ? { from: anchor.from + shift, to: anchor.to + shift } : undefined,
+    );
+  }
+});
+
 // The version an anchor was made on, reached from one where it sat elsewhere:
 // the passage is there twice, so no search from the tracked range can choose,
 // and only the stored offsets say which. An anchor push starts a detached
