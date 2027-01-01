@@ -40,15 +40,6 @@ export function ydocRangeAnchorColumns(
   };
 }
 
-/** `ydocRangeAnchorColumns` for a passage of a doc. */
-export function docRangeAnchorColumns(
-  docId: string,
-  captured: { from: number; to: number; quotedText: string; selector: DocRangeSelector },
-  stamp: bigint,
-) {
-  return ydocRangeAnchorColumns({ kind: "doc", id: docId }, captured, stamp);
-}
-
 /**
  * A chip record list as `annotation.anchor_chips` holds it: null for a
  * passage with no chip, so "has a record" is one test in SQL.

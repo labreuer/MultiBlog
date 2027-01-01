@@ -6,7 +6,6 @@ import { Prisma } from "@/generated/prisma/client";
 import { DRAFT_BLOCKS_EDIT_MESSAGE } from "@/lib/anchored-link-editing";
 import {
   canUserLinkTarget,
-  docRangePartRow,
   pdfPartRow,
   removeLinkPartsIn,
   renameLink,
@@ -19,7 +18,7 @@ import { actorFromSessionUser } from "@/lib/actor";
 import { appUrl } from "@/lib/app-url";
 import { settleBulk, type BulkResult } from "@/lib/bulk-result";
 import { parseAnchorTargetKind, parseSelector, targetFromColumns, type AnchorSelector, type AnchorTarget } from "@/lib/anchors";
-import { captureAnchorInYdoc, capturePdfTextAnchor } from "@/lib/anchors/capture";
+import { captureAnchorInYdoc, capturePdfTextAnchor, ydocRangeAnchorColumns } from "@/lib/anchors/capture";
 import { docContentExtensions, pmDocContentSchema } from "@/lib/tiptap-schema";
 import { ydocIdForDoc } from "@/lib/ydoc-names";
 import { resolveCaptureStamp, scrubbedCaptureStamp } from "@/lib/capture-stamp";
@@ -292,7 +291,7 @@ export async function addAnchoredLinkPart(
     if (!captured) {
       return { error: "The selected passage couldn't be anchored — the document may have changed under the selection." };
     }
-    row = docRangePartRow(target.id, captured, stamp);
+    row = ydocRangeAnchorColumns({ kind: "doc", id: target.id }, captured, stamp);
   }
 
   const open = await getOrCreateOpenLink(session.user.id);

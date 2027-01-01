@@ -3,7 +3,6 @@ import { prisma } from "@/lib/prisma";
 import {
   addLinkParts,
   canUserLinkTarget,
-  docRangePartRow,
   editLinkParts,
   linkAnchorIds,
   mintLinks,
@@ -11,6 +10,7 @@ import {
   renameLink,
   type LinkPartRow,
 } from "@/lib/anchored-link-write";
+import { ydocRangeAnchorColumns } from "@/lib/anchors/capture";
 import { ApiError, forbidden, invalid, notFound } from "@/lib/api/errors";
 import { hasQuote } from "@/lib/quote-resolve";
 import type { McpContext, ToolResult } from "./tool";
@@ -48,7 +48,7 @@ async function capturePart(ctx: McpContext, part: PartInput, where: Record<strin
     if (container.kind === "doc") {
       if (part.sheet !== undefined || part.page !== undefined) throw invalid("sheet and page narrow a quote on a PDF.");
       const at = await anchorInDoc(container.doc.id, part, states);
-      return docRangePartRow(container.doc.id, at, at.stamp);
+      return ydocRangeAnchorColumns({ kind: "doc", id: container.doc.id }, at, at.stamp);
     }
     // A part whose quote doesn't verify against the stored page text is
     // refused (anchorPdfQuote), where the tray keeps one with an empty quote:

@@ -77,8 +77,8 @@ invariant), with two front doors: the reading view's server actions
   `assertMayHighlightNote`: reading the note, as search and every listing decide it
   (`readableAnnotationsWhere`), so a DRAFT is not found for anyone, its author included.
 - **Capture is the link part's**, and the row is every anchor table's
-  (`docRangeAnchorColumns`, `src/lib/anchors/capture.ts`). From the reading view, the
-  selection's offsets go through `captureAnchorInYdoc` at a stamp from
+  (`ydocRangeAnchorColumns`, `src/lib/anchors/capture.ts`). From the reading view, the
+  selection's offsets go through `captureAnchorWithBody` at a stamp from
   `src/lib/capture-stamp.ts`, shared with `addAnchoredLinkPart`: the version a scrubbed view
   shows when it is scrubbed (`scrubbedCaptureStamp`, honoured only for a viewer who may see
   the doc's history and then only when it is in the log, so an id sent by anyone else is

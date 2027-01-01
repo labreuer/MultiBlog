@@ -4,7 +4,7 @@ import type { Node as PMNode } from "@tiptap/pm/model";
 import { auth } from "@/lib/auth";
 import { actorFromSessionUser, type Actor } from "@/lib/actor";
 import { ApiError } from "@/lib/api/errors";
-import { captureAnchorWithBody, docRangeAnchorColumns, ydocRangeAnchorColumns } from "@/lib/anchors/capture";
+import { captureAnchorWithBody, ydocRangeAnchorColumns } from "@/lib/anchors/capture";
 import { parentSettledMark } from "@/lib/annotation-settle";
 import { resolveCaptureStamp, scrubbedCaptureStamp } from "@/lib/capture-stamp";
 import { highlightsByIds, type HighlightView } from "@/lib/highlight-data";
@@ -103,7 +103,7 @@ export async function addHighlight(
     if (!found) {
       return { error: "The selected passage couldn't be highlighted — the document may have changed under the selection." };
     }
-    return await saved(actor, docRangeAnchorColumns(docId, found.captured, stamp), found.body, color);
+    return await saved(actor, ydocRangeAnchorColumns({ kind: "doc", id: docId }, found.captured, stamp), found.body, color);
   } catch (err) {
     return refusal(err);
   }

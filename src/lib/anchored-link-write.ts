@@ -6,9 +6,8 @@ import { canUserReadFile } from "@/lib/file-authz";
 import { canUserDeleteAnchoredLink, canUserRenameAnchoredLink } from "@/lib/anchored-link-authz";
 import { normalizeLinkName } from "@/lib/anchored-link-name";
 import { LAST_PART_MESSAGE } from "@/lib/anchored-link-editing";
-import type { AnchorTarget, DocRangeSelector } from "@/lib/anchors";
+import type { AnchorTarget } from "@/lib/anchors";
 import { targetToColumns } from "@/lib/anchors";
-import { docRangeAnchorColumns } from "@/lib/anchors/capture";
 import type { PdfTarget } from "@/lib/pdf-anchor";
 import { ApiError, forbidden, invalid } from "@/lib/api/errors";
 import type { Actor } from "@/lib/actor";
@@ -47,15 +46,6 @@ export async function canUserLinkTarget(actor: Actor, target: AnchorTarget): Pro
     return !!file && (await canUserReadFile(actor.userId, actor.role, file));
   }
   return false;
-}
-
-/** A doc part's row: offsets, quote and selector as captured, stamped with the version they were measured at. */
-export function docRangePartRow(
-  docId: string,
-  captured: { from: number; to: number; quotedText: string; selector: DocRangeSelector },
-  stamp: bigint,
-): LinkPartRow {
-  return docRangeAnchorColumns(docId, captured, stamp);
 }
 
 /**
