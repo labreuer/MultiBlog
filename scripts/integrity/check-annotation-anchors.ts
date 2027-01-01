@@ -109,6 +109,7 @@ import { prismaIncludingDeleted as prisma } from "../../src/lib/prisma";
 import { materializeYdocAt } from "../../src/lib/ydoc-snapshot";
 import { ydocIdForDoc, ydocIdForAnnotation } from "../../src/lib/ydoc-names";
 import { requireDocAnnotationId } from "../../src/lib/annotation-container";
+import { highlightScopeWhere } from "../../src/lib/highlight-write";
 import { chipRecordsBetween, parseChipRecords, parseSelector, targetFromColumns, type ChipRecord } from "../../src/lib/anchors";
 import {
   annotationContentExtensions,
@@ -539,8 +540,8 @@ async function main() {
   );
   const highlightWalk = await checkPartAnchors(
     await prisma.highlightAnchor.findMany({
-      // Under --doc, the highlights in the doc's notes too.
-      where: docId ? { OR: [{ docId }, { targetAnnotation: { docId } }] } : {},
+      // Under --doc, the highlights in the doc's notes too, a deleted note's among them.
+      where: docId ? highlightScopeWhere({ docId }, "all") : {},
       select: PART_ANCHOR_SELECT,
     }),
   );

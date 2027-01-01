@@ -1,11 +1,10 @@
 "use client";
 
-import { useState, useTransition } from "react";
 import { createPortal } from "react-dom";
 import type { NoteSelection } from "./use-note-selection";
+import { useSelectionAction } from "./use-selection-action";
 import styles from "./AnnotationPopover.module.css";
 import composerStyles from "./AnnotationComposer.module.css";
-import { UNREACHABLE_MESSAGE } from "@/lib/unreachable-message";
 
 /**
  * docs/ANNOTATIONS.md, "Replies anchor into their parent" — what a selection
@@ -28,24 +27,7 @@ export default function NoteSelectionPopover({
   pending: NonNullable<NoteSelection["pending"]>;
   onDismiss: NoteSelection["dismiss"];
 } & Pick<NoteSelection, "requoted" | "popoverRef" | "onReply" | "onHighlight">) {
-  const [working, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-
-  // A throw is caught into the same slot as a refusal, for the reason
-  // AnnotationPopover's runSelectionAction gives.
-  function highlight() {
-    if (!onHighlight) return;
-    setError(null);
-    startTransition(async () => {
-      let message: string | null;
-      try {
-        message = await onHighlight();
-      } catch {
-        message = UNREACHABLE_MESSAGE;
-      }
-      if (message) setError(message);
-    });
-  }
+  const { working, error, run } = useSelectionAction();
 
   const quote = pending.shown.length > 80 ? `${pending.shown.slice(0, 80)}…` : pending.shown;
   return createPortal(
@@ -60,7 +42,7 @@ export default function NoteSelectionPopover({
           </button>
         )}
         {onHighlight && (
-          <button type="button" onClick={highlight} disabled={working} className={composerStyles.moveToBottom}>
+          <button type="button" onClick={() => run(onHighlight)} disabled={working} className={composerStyles.moveToBottom}>
             {requoted ? "Highlight instead" : "Highlight"}
           </button>
         )}

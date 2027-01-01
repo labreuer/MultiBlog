@@ -43,6 +43,7 @@ import { planCarry, previewCarryFromVersion, runPlannedCarry } from "@/lib/file-
 import { moveNote, setNoteMoveHidden, setNoteStays } from "@/lib/file-note-move";
 import { ApiError } from "@/lib/api/errors";
 import { forkDoc } from "@/lib/doc-fork";
+import { highlightScopeWhere } from "@/lib/highlight-write";
 import { chipStylesOf, setChipStyle } from "@/lib/entity-chips/settings";
 import { storePageMap } from "@/lib/pdf-page-map-build";
 import { changeTagSlug, uniqueTagSlug } from "@/lib/tag-slug";
@@ -2454,7 +2455,7 @@ export type HighlightFacts = {
 /** Every highlight in a doc and in the notes on it (docs/HIGHLIGHTS.md), oldest first. */
 export async function getTestHighlights(docId: string): Promise<HighlightFacts[]> {
   const rows = await prisma.highlightAnchor.findMany({
-    where: { OR: [{ docId }, { targetAnnotation: { docId } }] },
+    where: highlightScopeWhere({ docId }, "all"),
     orderBy: { highlight: { createdAt: "asc" } },
     select: {
       targetAnnotationId: true,

@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createDraftAnnotation, updateDraftAnchor } from "@/app/actions/annotations";
 import LiveAnnotationComposer from "./LiveAnnotationComposer";
 import type { AnnotationConnectionBundle } from "@/lib/annotation-connection";
 import { useAnnotationMove } from "./annotation-move-context";
+import { useSelectionAction } from "./use-selection-action";
 import styles from "./AnnotationPopover.module.css";
 import composerStyles from "./AnnotationComposer.module.css";
-import { UNREACHABLE_MESSAGE } from "@/lib/unreachable-message";
 
 type Props = {
   docId: string;
@@ -99,23 +99,20 @@ export default function AnnotationPopover({
   // the bundle hasn't landed yet — it is only read once, when the composer's
   // connection effect first runs.
   const [draft, setDraft] = useState<{ id: string; connection?: AnnotationConnectionBundle } | null>(null);
-  const [pending, startTransition] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  // Every button's action goes through `run`, so one `pending` disables them
+  // all and a refusal or a throw from any of them lands in the one error slot.
+  const { working: pending, error, run } = useSelectionAction();
   const { setMovedDraft } = useAnnotationMove();
 
   function ensureDraft(after: (id: string) => void) {
-    setError(null);
-    startTransition(async () => {
+    run(async () => {
       const existing = draft;
       if (existing) {
         after(existing.id);
-        return;
+        return null;
       }
       const result = await createDraftAnnotation(docId);
-      if ("error" in result) {
-        setError(result.error);
-        return;
-      }
+      if ("error" in result) return result.error;
       // The selection goes onto the row too, so the draft keeps it through a
       // reload — unawaited, since the composer posts the anchor it has in
       // hand and only a reload needs the row's (updateDraftAnchor). From the
@@ -125,6 +122,7 @@ export default function AnnotationPopover({
       updateDraftAnchor(result.id, { from, to, quotedText, atVersion, ydocUpdateId }).catch(() => {});
       setDraft({ id: result.id, connection: result.connection });
       after(result.id);
+      return null;
     });
   }
 
@@ -133,32 +131,6 @@ export default function AnnotationPopover({
       setMovedDraft({ id, anchorFrom: from, anchorTo: to, quotedText });
       onCancel();
     });
-  }
-
-  // Success clears the selection upstream, which unmounts this popover; an
-  // error keeps it open with the message in the shared error slot. A throw
-  // (a lost connection, an expired session) is caught into that slot too: one
-  // left to escape an async transition goes to the nearest error boundary and
-  // replaces the reading view.
-  function runSelectionAction(action: () => Promise<string | null>) {
-    setError(null);
-    startTransition(async () => {
-      let message: string | null;
-      try {
-        message = await action();
-      } catch {
-        message = UNREACHABLE_MESSAGE;
-      }
-      if (message) setError(message);
-    });
-  }
-
-  function handleAddToLink() {
-    if (onAddToLink) runSelectionAction(onAddToLink);
-  }
-
-  function handleHighlight() {
-    if (onHighlight) runSelectionAction(onHighlight);
   }
 
   // Fires once, on mount, for the marker-first surface. A ref rather than a
@@ -226,12 +198,12 @@ export default function AnnotationPopover({
             {pending ? "Opening…" : "Annotate"}
           </button>
           {onHighlight && (
-            <button type="button" onClick={handleHighlight} disabled={pending} className={composerStyles.moveToBottom}>
+            <button type="button" onClick={() => run(onHighlight)} disabled={pending} className={composerStyles.moveToBottom}>
               Highlight
             </button>
           )}
           {onAddToLink && (
-            <button type="button" onClick={handleAddToLink} disabled={pending} className={composerStyles.moveToBottom}>
+            <button type="button" onClick={() => run(onAddToLink)} disabled={pending} className={composerStyles.moveToBottom}>
               Add to link
             </button>
           )}
