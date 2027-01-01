@@ -10,6 +10,9 @@ Highlights are on docs, which includes wiki pages: both render through `DocReadi
 root or a reply (below, "In a note"). PDFs, the notes on them and the doc editor have none
 (below, "Not built").
 
+The last section, "To do: highlights other readers see", is a proposal and not an account:
+nothing in it is built.
+
 ## The decisions
 
 - **A highlight is its owner's alone.** No role sees another person's, ADMIN included,
@@ -280,3 +283,133 @@ highlight is cheap to make again, and it is the person's own.
   load. The page has no channel for it, and a reload is cheap.
 - **A list across docs** ("everything I still have to answer"). `highlight.owner_id` is
   indexed for it.
+
+## To do: highlights other readers see
+
+**Nothing in this section is built, and three things in it are not chosen** ("To choose", at
+its end). Everything above describes a highlight as a note to self, removed when it is dealt
+with. Two uses need something else:
+
+- **A mark that stays, for every reader.** The case in hand is a translated doc. Its text is
+  the English, a pale gray highlight (`#ececec`) covers each translated passage, and the
+  highlight's note holds the original. Nobody removes one, and a reader who doesn't get them
+  has lost part of the doc.
+- **An ordinary highlight its owner wants others to see**: the passages a co-author still has
+  to answer, or the ones a reader should not miss.
+
+### What the first use costs as built
+
+Measured on explore, 2026-12-31: 653 of its 675 highlights are of that kind. A bot made every
+one for its person, every one has a note, and they are on six `PRIVATE` docs, up to 186 on
+one.
+
+- **One click deletes them.** Clear all, and MCP's `all: true`, hard-delete every highlight on
+  the doc, and nothing keeps a history ("The decisions").
+- **Nothing else carries them.** Only the reading view and MCP's `read` load highlights. A
+  fork, an export and search hold none, and a person added to the doc's byline sees none.
+- **They share one list with the rest.** The byline's menu lists every highlight on the doc,
+  so a handful still to answer sit among 186 originals, and Show in text hides all or none.
+
+### Three designs
+
+| | A shared flag on each highlight | Sets | A gloss mark in the doc |
+|---|---|---|---|
+| What it is | `highlight.audience`: its owner alone, or every reader of the doc | A highlight may belong to a named set on a doc ("Originals"), and the set holds the audience and a default color | The original is an attribute of a mark on the translated text, as a link's URL is |
+| Clear all, `all: true` | leave a shared one | leave every set | don't apply: it is not a highlight |
+| What a reader chooses | all the shared ones, or none | each set, shown or hidden | nothing: it is the doc |
+| Forks, exports, posts, a signed-out reader of a `PUBLIC` page | no | no | yes |
+| Cost | one column | one table and one column, sections in the menu, a `set` parameter over MCP | a `SCHEMA_VERSION` bump, editor UI, Markdown both ways, the post's render, converting what exists |
+
+The first two are one design at two sizes. The third is a different thing: text about the
+doc's text, which belongs to the doc. They are not exclusive. Sets answer both uses for
+everyone who reads the doc's notes, and the gloss mark is the only one that reaches a reader
+who gets the text alone.
+
+**Sets in more detail**, as the one recommended:
+
+- **`highlight_set`**: `owner_id`, `doc_id`, `name` (one per owner, doc and name), `color`,
+  `audience`. `highlight.set_id` is nullable, and a highlight with none is everything this
+  file describes above: its owner's alone, and removed by Clear all. A set is on a doc, its
+  notes included, as a doc's highlights are (`highlightScopeWhere`).
+- **The audience is the set's, never a highlight's.** A set can't be half shown, and showing
+  186 highlights is one row changed.
+- **Deleting a set deletes its highlights**, behind a confirmation that gives the count.
+  Removing one highlight of a set is as built.
+- **The menu lists each set under its name**, closed, with a Show in text of its own. The
+  highlights in no set are listed as built.
+- **Over MCP**, `highlight` takes `set`, a name, and makes the set, its owner's alone, when
+  the doc has none by that name. `unhighlight` takes a set's name to remove it whole, and
+  `all: true` leaves every set. `read` gives each highlight's set, and other people's shared
+  ones with their owner.
+- **What exists is moved by a script**: an owner's highlights of one color on a doc, into a
+  set it is given the name of.
+
+**The gloss mark in more detail**, for whoever picks it up:
+
+- **A mark adds no text**, so no stored quote or offset moves when one is added.
+- **Only an editor of the doc writes one**, which is right for a translation.
+- **It would be a doc of its own**, not a section of this one: the mark and its attribute, the
+  editor's control for it, its Markdown form in the import and both exports
+  (docs/DOC_IMPORT.md), what the post's page draws, and whether search reads the attribute.
+- **A note's body doesn't get it** unless `annotationContentExtensions` does, and 13 of the
+  653 are in notes.
+
+### Rules for a highlight others see
+
+These hold for the flag and for sets alike.
+
+- **A private highlight is unchanged**: its owner's alone, and no role sees it, ADMIN
+  included ("The decisions").
+- **Shared ones are read by doc, after the doc's gate**, in a second read beside
+  `highlightsOf`, which stays by owner. The caller has run the gate, so a shared highlight is
+  as private as what it is on (`TagChips`' stance). One in a note is shown to whoever reads
+  the note. A signed-out reader of a `PUBLIC` page gets none, as for notes (docs/WIKI.md).
+- **Sharing is gated as posting a note is, not as reading is.** A private highlight claims
+  nothing about the doc. A shared one says something to its other readers. The two gates give
+  one answer today, and a function of its own keeps them apart for when they don't.
+- **Whose are shown.** A wash in the text is louder than a card in the rail, and any reader
+  could share one. Proposed: a set whose owner is on the doc's byline is shown until a reader
+  hides it, and anyone else's is listed in the menu and hidden until a reader shows it.
+- **Another person's highlight opens a popover with its note, its owner and Close.** Its
+  owner and their bots change or remove it, and so does whoever may delete another person's
+  note on the doc (`setAnnotationDeleted`).
+- **A bot adds to a set whatever its audience**, as it posts notes. Changing a set's audience
+  is its person's act, in the reading view.
+
+### What the permission redesign holds
+
+The redesign of visibility and roles is kept in a repository of its own,
+`MultiBlog-permission-model`, until it is accepted. It needs no new verb or role for this, and
+it doesn't have to land first.
+
+- **A note's audience field is the slot** (its PLAN.md, "Notes and comments"): one field, set
+  by the writer, naming people, a group's members and a sharespace's participants, and never
+  wider than the readers of the doc's notes. A set carries the same field, so there is still
+  one way to choose whom something is shown to. "Its owner alone" and "every reader" are what
+  can be built before groups exist, and they are the field's two ends.
+- **A private highlight stays outside it.** There, a doc's managers read every note whatever
+  its audience, and an unset audience means every reader. Neither may hold for a private
+  highlight, which belongs with that design's personal labels: the viewer's own and nobody
+  else's. Only a shared one comes under the rules for notes, and then a doc's managers read
+  it and can hide it (`manage_annotation_visibility`).
+- **Making a shared one asks `write_annotation`**, and a private one asks `read`.
+- **"No note is public for now"**, so no highlight reaches a signed-out reader under it. That
+  leaves the gloss mark for what the public must get.
+- **Neither a set nor a highlight is a securable**, for the reason a note isn't: the flattened
+  tables would grow with every one.
+
+### Not chosen: notes drawn inline
+
+A note painted as a wash and opened by a click, with no card in the rail, would bring search,
+history and audiences with it. A note's body is a ydoc of its own with snapshot rows, which is
+far too much for 653 strings of about 65 characters each.
+
+### To choose
+
+1. **The flag or sets.** Recommended: sets. More than one kind of shared highlight means a
+   reader has to choose among them, and the translated docs already hold two kinds.
+2. **Whether the translated docs become posts or `PUBLIC` pages.** If they do, the originals
+   need the gloss mark, and a set is what holds them until it is built. If they don't, a set
+   is enough.
+3. **Whether a set whose owner is not on the byline starts hidden** ("Rules for a highlight
+   others see").

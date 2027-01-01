@@ -5164,3 +5164,6 @@ and reads its account again every five minutes".**
 Planned and built 2026-12-10: passages a person marks for themselves on a doc or wiki page,
 seen by no one else, made in the reading view or by Claude, and marked Done. **What is built:
 [docs/HIGHLIGHTS.md](docs/HIGHLIGHTS.md).**
+
+Open: highlights other readers see, with three designs and what is not chosen, in that doc's
+"To do: highlights other readers see".
