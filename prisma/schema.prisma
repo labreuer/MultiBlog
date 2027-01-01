@@ -2281,9 +2281,9 @@ model Highlight {
 // The §20b anchor row shape under `highlight_id`, as `AnchoredLinkAnchor`
 // above has it under `link_id` — read `TagAnchor` for the arc, the CHECKs,
 // the trust rule on `quoted_text` and the stamp. One anchor per highlight
-// (`highlight_id` is unique): a highlight is one passage. Only `doc_id` +
-// `DOC_RANGE` rows are written; the other legs ship inert, as on the other
-// anchor tables.
+// (`highlight_id` is unique): a highlight is one passage. Only `DOC_RANGE`
+// rows are written, on a `doc_id` or a `target_annotation_id` (a note on a
+// doc); the other legs ship inert, as on the other anchor tables.
 model HighlightAnchor {
   id          String @id @default(cuid())
   highlightId String @unique @map("highlight_id")

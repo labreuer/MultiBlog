@@ -94,8 +94,6 @@ export type AnnotationHighlightState = {
    * card and a thread jump can't mistake one family for the other.
    */
   linkRanges: Map<string, AnchorRange>;
-  /** `highlight` row ids (docs/HIGHLIGHTS.md), a family of their own for the same reason. */
-  highlightRanges: Map<string, AnchorRange>;
 };
 
 export const annotationHighlightKey = new PluginKey<AnnotationHighlightState>("annotationHighlight");
@@ -122,11 +120,6 @@ export function getAnnotationEdgeRanges(state: EditorState): Map<string, AnchorR
 /** Where each anchored-link part currently sits (docs/ANCHORED_LINKS.md), keyed by anchor row id. */
 export function getAnchoredLinkRanges(state: EditorState): Map<string, AnchorRange> {
   return annotationHighlightKey.getState(state)?.linkRanges ?? new Map();
-}
-
-/** Where each of the viewer's highlights currently sits (docs/HIGHLIGHTS.md), keyed by highlight id; absent ones are detached. */
-export function getHighlightRanges(state: EditorState): Map<string, AnchorRange> {
-  return annotationHighlightKey.getState(state)?.highlightRanges ?? new Map();
 }
 
 /**
@@ -359,24 +352,18 @@ function fromColumns(anchor: AnnotationAnchorInput, doc: PMNode): AnchorRange | 
 /** Slack around the size-delta window, so a same-length edit still has somewhere to look. */
 const NEARBY_PAD = 64;
 
-function rangeMaps(anchors: TrackedAnchor[]): Pick<AnnotationHighlightState, "ranges" | "linkRanges" | "edgeRanges" | "highlightRanges"> {
+/** The id maps for annotations and link parts. A highlight is in none: `getHighlightPlaces` reads `anchors`. */
+function rangeMaps(anchors: TrackedAnchor[]): Pick<AnnotationHighlightState, "ranges" | "linkRanges" | "edgeRanges"> {
   const ranges = new Map<string, AnchorRange>();
   const linkRanges = new Map<string, AnchorRange>();
   const edgeRanges = new Map<string, AnchorRange>();
-  const highlightRanges = new Map<string, AnchorRange>();
   for (const anchor of anchors) {
-    if (!anchor.resolved) continue;
+    if (!anchor.resolved || anchor.kind === "highlight") continue;
     const map =
-      anchor.kind === "edge"
-        ? edgeRanges
-        : anchor.kind === "link" || anchor.kind === "draft-link"
-          ? linkRanges
-          : anchor.kind === "highlight"
-            ? highlightRanges
-            : ranges;
+      anchor.kind === "edge" ? edgeRanges : anchor.kind === "link" || anchor.kind === "draft-link" ? linkRanges : ranges;
     map.set(anchor.id, anchor.resolved);
   }
-  return { ranges, linkRanges, edgeRanges, highlightRanges };
+  return { ranges, linkRanges, edgeRanges };
 }
 
 export const AnnotationHighlight = Extension.create<{

@@ -131,8 +131,8 @@ whose highlights these are, so nothing in it checks again (`TagChips`' stance). 
   `AnnotationHighlight` already tracks, as `kind: "highlight"`
   (`highlightAnchorInputs`, `src/lib/annotation-highlight-extension.ts`): one plugin state and
   one per-transaction re-resolve for annotations, link parts and highlights alike, with
-  highlights in their own range map (`getHighlightRanges`) and data attribute
-  (`data-highlight-ids`). The class is `doc-highlight`, painted in
+  highlights in no range map: `getHighlightPlaces` reads them off the anchor list, and
+  they have a data attribute of their own (`data-highlight-ids`). The class is `doc-highlight`, painted in
   `DocReadingBody.module.css` as a full-height wash, drawn with `background-image` in each
   highlight's translucent color ("Color", below). An annotation's or a link part's tint lies under it, so
   the translucency is what lets the tint mix in rather than be covered. Those tints are set

@@ -6,7 +6,7 @@ import { revealCards } from "@/lib/collapsed-annotations";
 // (annotation-highlight-extension.ts), split wherever another anchor's range
 // begins or ends inside it.
 
-/** A selector for every span of one highlight. Ids are cuids, which need no escaping inside `~=`. */
+/** A selector for every span of one highlight. Ids are UUIDs or older cuids, neither of which needs escaping inside `~=`. */
 export function highlightSpanSelector(id: string): string {
   return `[data-highlight-ids~="${id}"]`;
 }

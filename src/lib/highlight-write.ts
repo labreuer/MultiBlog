@@ -13,7 +13,8 @@ import { parseSelector, type AnchorSelector } from "@/lib/anchors";
 // so the reading view's actions (src/app/actions/highlights.ts) and the MCP
 // server's highlight tools share one body for each: whose a highlight is, the
 // gate, adding, removing and the note. An anchor's row is the shared
-// `docRangeAnchorColumns` (src/lib/anchors/capture.ts).
+// `ydocRangeAnchorColumns` (src/lib/anchors/capture.ts), whether its passage
+// is in a doc or in a note on one.
 //
 // **A highlight is its owner's, and no one else's.** The owner is the person:
 // the actor, or for a bot the person it works for, so what Claude marks on a
