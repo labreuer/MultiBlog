@@ -30,9 +30,12 @@ const CUSTOM = /^#[0-9a-f]{6}$/;
  * the caller to refuse or ignore.
  */
 export function parseHighlightColor(raw: unknown): string | null | undefined {
-  if (raw === null || raw === undefined || raw === "" || raw === "yellow") return null;
+  if (raw === null || raw === undefined) return null;
   if (typeof raw !== "string") return undefined;
+  // Lower case before the yellow is told from the other presets: "Yellow"
+  // returned as a name is a value the CHECK refuses.
   const value = raw.toLowerCase();
+  if (value === "" || value === "yellow") return null;
   if (HIGHLIGHT_PRESETS.some((p) => p.key === value)) return value;
   return CUSTOM.test(value) ? value : undefined;
 }

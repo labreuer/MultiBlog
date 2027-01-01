@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { autoUpdate, computePosition, flip, offset, shift } from "@floating-ui/dom";
-import { HIGHLIGHT_NOTE_MAX_LENGTH } from "@/lib/highlight-note";
+import { HIGHLIGHT_NOTE_MAX_LENGTH, normalizeHighlightNote } from "@/lib/highlight-note";
 import { HIGHLIGHT_PRESETS, highlightLayer, isCustomHighlightColor, parseHighlightColor } from "@/lib/highlight-color";
 import { highlightSpanSelector } from "./highlight-dom";
 import { useHighlights } from "./highlights-context";
@@ -57,8 +57,19 @@ export default function HighlightPopover({ containerRef }: { containerRef: RefOb
     return autoUpdate(reference, popover, place);
   }, [openId, containerRef]);
 
+  // A note typed and not saved holds the popover open (`holdOpen`), so only
+  // Save and Cancel end an edit that has something to lose.
+  const holdOpen = ctx?.holdOpen;
+  const unsaved = editing && normalizeHighlightNote(draft) !== (highlight?.note ?? null);
+  useEffect(() => {
+    if (!holdOpen || !unsaved) return;
+    holdOpen(true);
+    return () => holdOpen(false);
+  }, [holdOpen, unsaved]);
+
   // Escape, or a press anywhere but the popover or a highlight (a press on
-  // another highlight opens that one instead, by its own click), closes it.
+  // another highlight opens that one instead, by its own click), closes it,
+  // unless it is held.
   useEffect(() => {
     if (!openId || !setOpenId) return;
     const onKey = (event: KeyboardEvent) => {

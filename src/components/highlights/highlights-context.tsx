@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { addHighlight, addNoteHighlight, editHighlightColor, editHighlightNote, removeHighlightsInDoc } from "@/app/actions/highlights";
 import { parseHighlightColor } from "@/lib/highlight-color";
 import type { HighlightView } from "@/lib/highlight-data";
@@ -40,7 +40,10 @@ type HighlightsValue = {
   reportPositions: (noteId: string | null, positions: ReadonlyMap<string, number | null>) => void;
   /** The highlight whose popover is open, or null. */
   openId: string | null;
+  /** Opens one's popover, or closes the open one; does nothing while `holdOpen` holds it. */
   setOpenId: (id: string | null) => void;
+  /** Keeps the open popover open, against `setOpenId`, while it has a note that isn't saved. */
+  holdOpen: (held: boolean) => void;
   /**
    * Resolves to an error message, or null once the highlight is in the list.
    * `scrubUpdateId` is the version a scrubbed view was showing, which its
@@ -131,7 +134,19 @@ export function HighlightsProvider({
   const [held, setHighlights] = useState(initial);
   const [shown, setShown] = useState(true);
   const [positions, setPositions] = useState(NO_POSITIONS);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpen] = useState<string | null>(null);
+
+  // A note being written in the open popover holds it open: a press outside,
+  // Escape, a click on another highlight and a new selection all ask through
+  // `setOpenId`, and none of them is the person giving up what they typed.
+  // Save and Cancel end the hold, and removing the highlight goes past it.
+  const noteHeld = useRef(false);
+  const holdOpen = useCallback((held: boolean) => {
+    noteHeld.current = held;
+  }, []);
+  const setOpenId = useCallback((id: string | null) => {
+    if (!noteHeld.current) setOpen(id);
+  }, []);
 
   // `notes` is the page's, so it follows a refresh where `held` doesn't: a note
   // deleted since the load takes its highlights out of the list with it.
@@ -178,17 +193,23 @@ export function HighlightsProvider({
     async (id: string) => {
       await removeHighlightsInDoc(docId, [id]);
       setHighlights((current) => current.filter((h) => h.id !== id));
-      setOpenId((current) => (current === id ? null : current));
+      setOpen((current) => (current === id ? null : current));
     },
     [docId],
   );
 
   const clear = useCallback(async () => {
-    const listed = highlights.map((h) => h.id);
-    await removeHighlightsInDoc(docId, listed);
-    const gone = new Set(listed);
-    setHighlights((current) => current.filter((h) => !gone.has(h.id)));
-    setOpenId(null);
+    // One call takes a bounded number of ids and says how many, so a long
+    // list goes in several, and each batch leaves the list as it lands.
+    let rest = highlights.map((h) => h.id);
+    while (rest.length > 0) {
+      const { taken } = await removeHighlightsInDoc(docId, rest);
+      if (taken <= 0) throw new Error("No highlight was removed.");
+      const gone = new Set(rest.slice(0, taken));
+      setHighlights((current) => current.filter((h) => !gone.has(h.id)));
+      rest = rest.slice(taken);
+    }
+    setOpen(null);
   }, [docId, highlights]);
 
   const editNote = useCallback(async (id: string, note: string) => {
@@ -219,8 +240,8 @@ export function HighlightsProvider({
   }, []);
 
   const value = useMemo(
-    () => ({ docId, highlights, notes, shown, setShown, reportPositions, openId, setOpenId, add, addInNote, remove, clear, editNote, setColor }),
-    [docId, highlights, notes, shown, reportPositions, openId, add, addInNote, remove, clear, editNote, setColor],
+    () => ({ docId, highlights, notes, shown, setShown, reportPositions, openId, setOpenId, holdOpen, add, addInNote, remove, clear, editNote, setColor }),
+    [docId, highlights, notes, shown, reportPositions, openId, setOpenId, holdOpen, add, addInNote, remove, clear, editNote, setColor],
   );
   return (
     <HighlightsContext.Provider value={value}>

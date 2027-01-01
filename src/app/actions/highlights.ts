@@ -40,11 +40,8 @@ function refusal(err: unknown): { error: string } {
   throw err;
 }
 
-/** A list of ids as a client sent it, or none: never more than a page could show. */
-function idList(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((id): id is string => typeof id === "string" && id !== "").slice(0, 1000);
-}
+/** The most ids one removal takes. A longer list is told how far it got, and sends the rest. */
+const REMOVE_BATCH = 1000;
 
 /** A selection out of whatever JSON the client sent: named fields only, never a Prisma write's data. */
 function partOf(part: unknown): { from: number; to: number; quotedText: string } {
@@ -144,12 +141,21 @@ export async function addNoteHighlight(
 /**
  * Remove, or Clear all: removes the viewer's highlights among `ids` in this
  * doc and the notes on it. The ids are the list the viewer was shown, never "every one in the
- * doc", so a highlight made since the page loaded stays.
+ * doc", so a highlight made since the page loaded stays. One call takes the
+ * first `REMOVE_BATCH` of them and answers how many that was (`taken`), for
+ * the caller to send the rest: a list cut short without saying so would leave
+ * highlights the surface has already taken off its list.
  */
-export async function removeHighlightsInDoc(docId: string, ids: string[]): Promise<void> {
+export async function removeHighlightsInDoc(docId: string, ids: string[]): Promise<{ taken: number }> {
   const actor = await sessionActor();
-  if (typeof docId !== "string" || docId === "") return;
-  await removeHighlights(actor, idList(ids), { docId });
+  if (typeof docId !== "string" || docId === "" || !Array.isArray(ids)) return { taken: 0 };
+  const batch: unknown[] = ids.slice(0, REMOVE_BATCH);
+  await removeHighlights(
+    actor,
+    batch.filter((id): id is string => typeof id === "string" && id !== ""),
+    { docId },
+  );
+  return { taken: batch.length };
 }
 
 /** Sets or clears one of the viewer's highlights' note. */

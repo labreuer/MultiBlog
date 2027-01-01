@@ -416,6 +416,39 @@ test.describe("highlights in a doc", () => {
     await expect.poll(() => getTestHighlights(sharedDoc.id)).toEqual([]);
   });
 
+  test("a note typed and not saved holds its popover open against Escape and a press outside, and Cancel lets go", async ({
+    page,
+    sharedDoc,
+  }) => {
+    await page.goto(`/doc/${sharedDoc.slug}`);
+    await highlightInDoc(page, QUOTED_TEXT);
+    await washInDoc(page).click();
+    const field = popover(page).getByRole("textbox");
+    // The blank after the paragraph's one line: the page, and no highlight.
+    const line = (await docBody(page).locator("p").first().boundingBox())!;
+    const pressOutside = () => page.mouse.click(line.x + line.width - 8, line.y + line.height / 2);
+
+    await popover(page).getByRole("button", { name: "Add note" }).click();
+    await field.fill("E2E a note half written");
+    await page.keyboard.press("Escape");
+    await settle(page);
+    await expect(field).toHaveValue("E2E a note half written");
+    await pressOutside();
+    await settle(page);
+    await expect(field).toHaveValue("E2E a note half written");
+
+    // Cancelled, there is nothing to lose, and neither is there in a field
+    // nothing was typed in.
+    await popover(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(popoverActions(page)).toHaveText(["Add note", "Remove", "Close"]);
+    await popover(page).getByRole("button", { name: "Add note" }).click();
+    await expect(field).toHaveValue("");
+    await pressOutside();
+    await expect(popover(page)).toHaveCount(0);
+    await washInDoc(page).click();
+    await expect(popover(page)).toContainText("Highlighted for you alone.");
+  });
+
   test("a click past the line it ends opens nothing, a double-click on it selects, and a click on it opens it", async ({
     page,
     sharedDoc,

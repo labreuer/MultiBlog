@@ -105,7 +105,9 @@ invariant), with two front doors: the reading view's server actions
 - **The reading view removes by id, never "all in the doc".** Remove sends one id, and Clear
   all sends the list it showed, so a highlight Claude made since the page loaded, which the
   person never saw, is not deleted with the rest. `clearHighlights` is MCP's `all`
-  alone, which the person asks for in words.
+  alone, which the person asks for in words. One call of the action takes at most 1,000 ids
+  and answers how many it took, and Clear all sends the rest again until none is left,
+  taking each batch off its list as it lands.
 - **A doc's highlights include its notes'**, for reading and removing alike
   (`highlightScopeWhere`): the list, Clear all and MCP's `all` on a doc mean everything the
   person marked there. A scope of one note is that note's alone. A deleted note's are left
@@ -157,7 +159,10 @@ whose highlights these are, so nothing in it checks again (`TagChips`' stance). 
   editor is built once, and a callback would have to reach the surface's current state through
   a ref. The popover shows the note, who made it when that wasn't the viewer, and its
   buttons in the house order: **Add note** (or **Edit note**) on the left, and **Remove**
-  and **Close** together at the right. floating-ui places it against the highlight's first span, found by id
+  and **Close** together at the right. A note typed and not yet saved holds the popover open
+  (`holdOpen`): a press outside, Escape, a click on another highlight and a new selection do
+  nothing until it is saved or cancelled, and removing the highlight from the menu still
+  closes it. floating-ui places it against the highlight's first span, found by id
   on every measure rather than held, since the live tap replaces the article's DOM on each
   remote update.
 - **The byline's menu**, `HighlightsMenu` ("Highlights (n)", only when there are any), lists

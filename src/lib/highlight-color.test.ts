@@ -6,7 +6,7 @@ import { highlightLayer, highlightPaint, parseHighlightColor } from "./highlight
 // through highlightPaint, so what it accepts is the point.
 
 test("the yellow is stored as null, however it arrives", () => {
-  for (const raw of [null, undefined, "", "yellow"]) assert.equal(parseHighlightColor(raw), null);
+  for (const raw of [null, undefined, "", "yellow", "Yellow", "YELLOW"]) assert.equal(parseHighlightColor(raw), null);
 });
 
 test("a preset is stored by its name, and a picked color in lower case", () => {
